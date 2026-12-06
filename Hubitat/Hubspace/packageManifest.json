@@ -2,10 +2,10 @@
   "packageName": "HubSpace Device Manager",
   "author": "Neer Patel",
   "minimumHEVersion": "2.3.4",
-  "dateReleased": "2026-12-05",
-  "version": "0.3.0",
+  "dateReleased": "2026-12-06",
+  "version": "0.4.0",
   "licenseFile": "https://raw.githubusercontent.com/joelwetzel/Hubitat-Auto-Shades/master/LICENSE",
-  "releaseNotes": "Added Dehumidifier, Humidifier, and Blinds drivers; added OTP/refresh-token auth, unavailable-device backoff, dynamic functionInstance routing, Night Light Mode, -mcu effect cleanup, preset brightness, dual-channel light controls, Portable AC power switch, and Fan auto-off timer.",
+  "releaseNotes": "Removed Node bridge requirement: HubSpace Device Manager now handles OAuth PKCE login, two-step OTP verification, automatic refresh-token rotation, and direct HubSpace cloud API calls natively on Hubitat.",
   "communityLink": "https://community.hubitat.com/t/hubspace-integration/156320",
   "documentationLink": "https://github.com/neerpatel/Hubitat/blob/main/docs/Hubspace.md",
   "apps": [
@@ -17,7 +17,7 @@
       "required": true,
       "oauth": false,
       "primary": false,
-      "version": "0.3.0"
+      "version": "0.4.0"
     }
   ],
   "drivers": [

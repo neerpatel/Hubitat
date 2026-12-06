@@ -1,5 +1,17 @@
 # Release Notes
 
+## Version 0.4.0 (2026-12-06)
+
+### 🚀 Direct Hubitat Cloud Integration (No Bridge Required)
+
+- **Native Hubitat OAuth & Token Refresh**: `HubspaceDeviceManager` now authenticates directly with `accounts.hubspaceconnect.com` using PKCE S256, supports two-step OTP verification (`kc-otp-login-form`), persists and rotates `refreshToken` automatically (with a 15-minute proactive refresh schedule + on-demand `401` retry), and clears the stored password after login
+- **Optional Manual Refresh-Token Bootstrap**: Added an optional "Paste Refresh Token" input on the setup page as a fallback if Keycloak login HTML ever changes
+- **Direct Afero Cloud API Calls**: Discovery, polling, and device commands now talk directly to `api2.afero.net` (`/v1/users/me`) and `semantics2.afero.net` (`/v1/accounts/{id}/metadevices...`) without needing `bridge-node`
+- **Seamless Upgrade from v0.3.0**: Existing `state.refreshToken` values are migrated automatically and legacy bridge settings (`nodeBridgeUrl`, `healthSeconds`) are cleaned up
+- **Hubitat Sandbox & 2.5.1.x Hardening**: Properly reads `StringReader` HTML responses (`textParser: true`), avoids manual `accept-encoding: gzip` overrides, sets `singleThreaded: true` and `menu: "Integrations"`, and guards `HttpResponseException.statusCode` against null-response NPEs
+
+---
+
 ## Version 0.3.0 (2026-12-05)
 
 ### ✨ New Device Drivers
