@@ -19,8 +19,8 @@ resolve the id from `/hub2/devicesList` (exact match — it fails clearly on zer
 do not resolve the name yourself):
 
 ```
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_device_usage.py --device <id> --ip <addr>
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_device_usage.py --name "<display name>" --ip <addr>
+python3 .agents/skills/_scripts/hub_device_usage.py --device <id> --ip <addr>
+python3 .agents/skills/_scripts/hub_device_usage.py --name "<display name>" --ip <addr>
 ```
 
 Use `--hub <name>` instead of `--ip` to resolve via `hubs.json` (`hub-config` skill). Argument and

@@ -42,7 +42,7 @@ Write the file to the path the user wants (default `<name>.groovy`). Proceed to 
 Run the sandbox linter on the generated file and resolve anything it flags:
 
 ```
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_lint.py <file.groovy>
+python3 .agents/skills/_scripts/hub_lint.py <file.groovy>
 ```
 
 Contract and finding shape: `skills/_scripts/hub_lint.py` module docstring. A correct skeleton should lint clean; if a `missing-command` or `unresolved-handler` appears, a required method or handler is absent — add it. If no findings, say so and proceed.

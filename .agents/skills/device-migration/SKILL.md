@@ -25,8 +25,8 @@ The Step 5 verification and the manual path both need this, and it must be read 
 changes:
 
 ```
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_device_usage.py --device <id> --ip <addr> --live
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_device_usage.py --name "<display name>" --ip <addr> --live
+python3 .agents/skills/_scripts/hub_device_usage.py --device <id> --ip <addr> --live
+python3 .agents/skills/_scripts/hub_device_usage.py --name "<display name>" --ip <addr> --live
 ```
 
 Argument and output contract: `skills/_scripts/hub_device_usage.py` module docstring. Use `--hub <name>`
