@@ -1612,7 +1612,11 @@ private void emitEvent(Map evt, cd) {
       devCache.put(attr, valStr)
     }
   }
-  cd.sendEvent(evt)
+  try {
+    cd.sendEvent(evt)
+  } catch (Throwable t) {
+    log.warn "emitEvent failed on ${cd.displayName} ${attr}=${valStr}: ${t?.message}"
+  }
 }
 
 private String getCachedDataValue(cd, String key) {
@@ -1700,10 +1704,14 @@ private processStateValue(cd, String functionClass, String functionInstance, val
       // Already handled at caller; ignore to avoid log noise
       break
     case "power":
+      String expectedPowerInst = getCachedDataValue(cd, "powerInstance")
+      if (expectedPowerInst && functionInstance && functionInstance != expectedPowerInst) {
+        break
+      }
       def onoff = (value == "on") ? "on" : "off"
       emitEvent(cd, name: "switch", value: onoff)
       try {
-        def hsType = (cd.getDataValue('hsType') ?: '').toLowerCase()
+        def hsType = (getCachedDataValue(cd, 'hsType') ?: '').toLowerCase()
         if (hsType == 'valve' || hsType == 'water-timer') {
           emitEvent(cd, name: 'valve', value: (onoff == 'on') ? 'open' : 'closed')
         }
