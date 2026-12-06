@@ -1,11 +1,11 @@
-# 🏠 HubSpace Integration for Hubitat 🌉
+# 🏠 HubSpace Integration for Hubitat
 
-### Seamless HubSpace Device Integration for Hubitat
+### Native Direct-to-Cloud HubSpace Device Integration for Hubitat (No Bridge Required)
 
-![Node.js](https://img.shields.io/badge/Node.js-18+-green) ![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue) ![Hubitat](https://img.shields.io/badge/Hubitat-Compatible-orange) ![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue)
+![Groovy](https://img.shields.io/badge/Groovy-4298B8?logo=apachegroovy&logoColor=white) ![Hubitat](https://img.shields.io/badge/Hubitat-Compatible-orange) ![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue)
 
 🌟 **Connect your Hubitat hub directly to HubSpace cloud devices — no external bridge server required!**  
-Control lights, fans, blinds, thermostats, humidifiers, dehumidifiers, locks, valves, and more natively from Hubitat using direct OAuth PKCE authentication, two-step OTP, and automatic refresh-token rotation. *(The legacy `bridge-node/` server remains in the repo as an optional reference.)*
+Control lights, ceiling fans, exhaust fans, switches, blinds, thermostats, portable ACs, dehumidifiers, humidifiers, locks, valves, and security systems natively from Hubitat using direct OAuth PKCE authentication, two-step OTP verification, automatic refresh-token rotation, and non-blocking async batch polling.
 
 ---
 
@@ -13,13 +13,12 @@ Control lights, fans, blinds, thermostats, humidifiers, dehumidifiers, locks, va
 
 | Section | Description |
 |---------|-------------|
-| 🏗️ [System Architecture](#-system-architecture) | Overview of bridge components and data flow |
-| ✨ [Features](#-features) | Key capabilities and integrations |
-| 🚀 [Quick Start](#-quick-start) | Get running in minutes |
-| ⚙️ [Configuration](#-configuration) | Setup and customization options |
-| 🛠️ [Development](#-development) | Contributing and local development |
-| 🏠 [Hubitat Integration](#-hubitat-integration) | Device manager and driver details |
-| 🔧 [Troubleshooting](#-troubleshooting) | Common issues and solutions |
+| 🏗️ [System Architecture](#-system-architecture) | Direct Hubitat-to-HubSpace cloud architecture |
+| ✨ [Features](#-features) | Key capabilities and supported device types |
+| 🚀 [Installation & Deployment](#-installation--deployment) | HPM, manual Hubitat UI, and developer CLI deploy |
+| ⚙️ [Configuration & Upgrading](#-configuration--upgrading) | App settings, OTP/token auth, and upgrading from v0.3.x |
+| 🔧 [Troubleshooting](#-troubleshooting) | Common issues, debug logging, and hub load tips |
+| 🛠️ [Development](#-development) | Repo structure, linting, and testing |
 
 ---
 
@@ -35,16 +34,18 @@ Control lights, fans, blinds, thermostats, humidifiers, dehumidifiers, locks, va
 │  │  + 13 Child Drivers │  │        │  │  Refresh Tokens)       │  │
 │  └─────────────────────┘  │        │  └────────────────────────┘  │
 │                           │        │  ┌────────────────────────┐  │
-│                           │        │  │ semantics2.afero.net   │  │
+│                           │        │  │ api2 / semantics2      │  │
+│                           │        │  │ .afero.net             │  │
 │                           │        │  │ (Devices, State, Cmds) │  │
 │                           │        │  └────────────────────────┘  │
 └───────────────────────────┘        └──────────────────────────────┘
 ```
 
 **Data Flow:**
-1. HubSpace Device Manager authenticates directly with HubSpace (`accounts.hubspaceconnect.com`) via PKCE S256 (+ OTP if challenged) and stores the `refreshToken` (clearing the password).
-2. Hubitat proactively refreshes tokens on a schedule and retries automatically on `401`.
-3. Device discovery, state polling, and commands communicate directly with `api2.afero.net` and `semantics2.afero.net`.
+1. **HubSpace Device Manager** authenticates directly with `accounts.hubspaceconnect.com` via PKCE S256 (with two-step OTP support) and persists the `refreshToken` (clearing the account password immediately after login).
+2. Hubitat proactively refreshes and rotates tokens automatically before expiry and retries on `401`.
+3. Background polling uses a **single non-blocking `asynchttpGet`** request to `semantics2.afero.net` to refresh all devices at once, with RAM-backed event deduplication to keep hub load minimal.
+4. Device commands send atomic `PUT` updates directly to `semantics2.afero.net` followed by a 2-second async state refresh.
 
 ---
 
@@ -52,303 +53,156 @@ Control lights, fans, blinds, thermostats, humidifiers, dehumidifiers, locks, va
 
 | Feature | Description |
 |---------|-------------|
-| 🔐 **Secure OAuth Proxy** | PKCE-enabled authentication with HubSpace cloud |
-| 🌐 **RESTful API** | Clean endpoints for authentication and device control |
-| ⚡ **Real-time Sync** | Live device state updates and command relay |
-| 🏠 **Native Hubitat Integration** | Groovy drivers with full Hubitat ecosystem support |
-| 🔄 **Session Management** | Automatic token refresh and session persistence |
-| 🚀 **Easy Deployment** | One-command setup with PM2 process management |
-| 🛡️ **Security First** | No credential storage, secure token handling |
-| 📱 **Multi-Device Support** | Lights, fans, switches, and more device types |
-| 🔧 **Extensible Architecture** | Easy to add new device types and providers |
-| 📊 **Dashboard Ready** | Full compatibility with Hubitat dashboards |
-
----
-
-## 🚀 Quick Start
-
-### 🎯 Get your HubSpace bridge running in minutes!
-
-| Step | Action | Command/Description |
-|------|--------|-------------------|
-| 1️⃣ | **Clone Repository** | `git clone https://github.com/neerpatel/Hubitat.git` |
-| 2️⃣ | **Install Dependencies** | `cd Hubitat/bridge-node && npm install` |
-| 3️⃣ | **Start Bridge Server** | `npm start` (dev) or `pm2 start ecosystem.config.js` (prod) |
-| 4️⃣ | **Install Hubitat Driver** | Import `Hubitat/Hubspace/HubspaceDeviceManager.groovy` |
-| 5️⃣ | **Configure Bridge URL** | Set bridge URL in device manager preferences |
-| 6️⃣ | **Add HubSpace Credentials** | Enter your HubSpace username/password in device settings |
-| 7️⃣ | **Discover Devices** | Run device discovery to import your HubSpace devices |
-
-### 🎉 That's it! Your HubSpace devices are now accessible in Hubitat!
-
----
-
-## ⚙️ Configuration
-
-### Bridge Server Configuration
-
-| Environment Variable | Description | Default |
-|----------------------|-------------|---------|
-| `PORT` | Server listening port | `3000` |
-| `NODE_ENV` | Environment mode | `development` |
-
-### Hubitat Device Manager Settings
-
-| Setting | Description | Required |
-|---------|-------------|----------|
-| **HubSpace Username / Email** | Your HubSpace account email | ✅ Initial login |
-| **HubSpace Password** | Your HubSpace account password (cleared automatically once `refreshToken` is stored) | Initial login / reauth |
-| **Or Paste Refresh Token** | Optional fallback to bootstrap directly from an existing refresh token | Optional |
-| **Verification Code (OTP)** | Appears automatically if HubSpace challenges login with 2FA | When prompted |
-| **Polling Interval** | Device state refresh frequency (seconds) | No (default: 30) |
-
-### Example Configuration
-
-```
-HubSpace Username / Email: your-email@domain.com
-HubSpace Password: your-password (cleared after login)
-Polling Interval: 30
-```
-
----
-
-## 🛠️ Development
-
-### Local Development Setup
-
-```bash
-# Clone and setup
-git clone https://github.com/neerpatel/Hubitat.git
-cd Hubitat/bridge-node
-
-# Install dependencies
-npm install
-
-# Development mode (with auto-reload)
-npm run dev
-
-# TypeScript compilation
-npm run build
-
-# Type checking
-npm run type-check
-```
-
-### Project Structure
-
-```
-Hubitat/
-├── bridge-node/                    # Node.js TypeScript bridge server
-│   ├── src/                       # TypeScript source files
-│   ├── hubspace-server.js         # Main server file
-│   ├── package.json               # Node.js dependencies
-│   └── ecosystem.config.js        # PM2 configuration
-├── Hubitat/                       # Hubitat Groovy files
-│   └── Hubspace/                  # HubSpace device drivers
-│       └── HubspaceDeviceManager.groovy
-├── docs/                          # Documentation
-│   └── Hubspace.md               # This file
-└── setup.sh                      # Automated deployment script
-```
-
----
-
-## 🏠 Hubitat Integration
-
-### Device Manager Features
-
-- **Automatic Device Discovery** - Scans HubSpace account for available devices
-- **Real-time State Updates** - Keeps Hubitat in sync with cloud device states
-- **Secure Authentication** - OAuth flow handled securely through bridge
-- **Dashboard Integration** - Full compatibility with Hubitat dashboards
-- **Multi-Device Support** - Supports lights, fans, switches, and more
+| 🔐 **Native OAuth PKCE + OTP** | Direct Hubitat authentication with `accounts.hubspaceconnect.com` and two-step 2FA support |
+| 🔄 **Automatic Token Refresh** | Persists & rotates `refreshToken`, clears stored password after login, optional manual token paste fallback |
+| ⚡ **Low-Load Async Polling** | Single-request `asynchttpGet` batch polling + in-memory event/metadata deduplication |
+| 🏠 **Zero External Dependencies** | Runs 100% on your Hubitat hub — no Raspberry Pi, Docker container, or Node server needed |
+| 📱 **13 Device Drivers** | Lights, fans, exhaust fans, switches, blinds, thermostats, portable AC, dehumidifiers, humidifiers, locks, valves, security systems & sensors |
+| 📊 **Dashboard & Rule Machine Ready** | Full compatibility with Hubitat dashboards, Room Lighting, and automations |
 
 ### Supported Device Types
 
-| Device Type | Capabilities | Status | Notes |
-|-------------|--------------|---------|-------|
-| **Smart Lights** | On/Off, Dimming, Preset Brightness, Color, Color Temp, Night Light Mode, Effects (`-mcu`), Dual-Channel RGB+WW | ✅ Supported | Full feature support |
-| **Ceiling Fans** | Speed Control, Direction, Auto-Off Timer | ✅ Supported | Multiple speed levels |
-| **Exhaust Fans** | Auto-Off Timer, Motion Action, Humidity Sensitivity | ✅ Supported | Diagnostic sensors |
-| **Smart Switches & Outlets** | On/Off Control | ✅ Supported | Switches, outlets, landscape transformers |
-| **Portable AC** | Power Switch, Cooling Setpoint, Modes, Fan Speed, Sleep, Continuous Fan, Timer, Error Alerts | ✅ Supported | Full control + diagnostics |
-| **Thermostats** | Heating/Cooling Setpoints, Modes, Fan Mode, Safety Temps | ✅ Supported | Full control |
-| **Dehumidifiers** | Power, Current/Target Humidity, Mode, Fan Speed, Pump, Timer, Error Alerts | ✅ Supported | `HubSpace Dehumidifier` |
-| **Humidifiers** | Power, Current/Target Humidity, Mode, Mist Level, Wellness/Plant-Care Targets, Dark/Drying Mode, Timer, Error Alerts | ✅ Supported | `HubSpace Humidifier` |
-| **Smart Blinds** | Open, Close, Set Position, Stop (`WindowShade`) | ✅ Supported | `HubSpace Blinds` (`blinds-zone`) |
-| **Locks & Valves** | Lock/Unlock, Open/Close, Water Timer | ✅ Supported | `HubSpace Lock` / `HubSpace Valve` |
-| **Security Systems & Sensors** | Arm/Disarm, Alarm Status, Motion/Contact | ✅ Supported | `HubSpace Security System` |
+| Device Type | Capabilities | Driver |
+|-------------|--------------|--------|
+| **Smart Lights** | On/Off, Dimming, Preset Brightness, Color, Color Temp, Night Light Mode, Effects (`-mcu`), Dual-Channel RGB+WW | `HubSpace Light` |
+| **Ceiling Fans** | Speed Control, Direction, Auto-Off Timer | `HubSpace Fan` |
+| **Exhaust Fans** | Auto-Off Timer, Motion Action, Humidity Sensitivity | `HubSpace Exhaust Fan` |
+| **Smart Switches & Outlets** | On/Off Control (switches, outlets, landscape transformers) | `HubSpace Switch` |
+| **Portable AC** | Power Switch, Cooling Setpoint, Modes, Fan Speed, Sleep, Continuous Fan, Timer, Error Alerts | `HubSpace Portable AC` |
+| **Thermostats** | Heating/Cooling Setpoints, Modes, Fan Mode, Safety Temps | `HubSpace Thermostat` |
+| **Dehumidifiers** | Power, Current/Target Humidity, Mode, Fan Speed, Pump, Timer, Error Alerts | `HubSpace Dehumidifier` |
+| **Humidifiers** | Power, Current/Target Humidity, Mode, Mist Level, Wellness/Plant-Care Targets, Dark/Drying Mode, Timer, Error Alerts | `HubSpace Humidifier` |
+| **Smart Blinds** | Open, Close, Set Position, Stop (`WindowShade`) | `HubSpace Blinds` |
+| **Locks & Valves** | Lock/Unlock, Open/Close, Water Timer | `HubSpace Lock` / `HubSpace Valve` |
+| **Security Systems & Sensors** | Arm/Disarm, Alarm Status, Motion/Contact | `HubSpace Security System` / `Sensor` |
 
-### Installation Steps
+---
 
-1. **Install the Device Manager**
-   - In Hubitat admin, go to **Drivers Code**
-   - Click **New Driver**
-   - Copy/paste the contents of `Hubitat/Hubspace/HubspaceDeviceManager.groovy`
-   - Click **Save**
+## 🚀 Installation & Deployment
 
-2. **Create a Virtual Device**
-   - Go to **Devices**
-   - Click **Add Device**
-   - Select **Virtual**
-   - Choose **User driver** and select **HubSpace Device Manager**
-   - Enter a name like "HubSpace Manager"
-   - Click **Save**
+### Option 1: Hubitat Package Manager (Recommended)
 
-3. **Configure the Device**
-   - Open your new HubSpace Manager device
-   - Click **Preferences**
-   - Enter your bridge server URL and HubSpace credentials
-   - Click **Save Preferences**
+1. Open **Hubitat Package Manager (HPM)** on your hub.
+2. Select **Install** → **From a URL** and paste the package manifest URL:
+   ```
+   https://raw.githubusercontent.com/neerpatel/Hubitat/refs/heads/main/Hubitat/Hubspace/packageManifest.json
+   ```
+3. Select **HubSpace Device Manager** (required) plus the drivers for the HubSpace device types you own.
+4. Once installed, go to **Apps** → **Add User App** → **HubSpace Device Manager**.
 
-4. **Discover Devices**
-   - Click **Refresh** or **Discover Devices**
-   - Your HubSpace devices will be automatically imported
+### Option 2: Manual Import in Hubitat Admin UI
+
+1. **Install the App**:
+   - Go to **Apps Code** → **New App** → **Import**.
+   - Paste: `https://raw.githubusercontent.com/neerpatel/Hubitat/refs/heads/main/Hubitat/Hubspace/app/HubspaceDeviceManager.groovy`
+   - Click **Import** → **Save**.
+2. **Install Drivers**:
+   - Go to **Drivers Code** → **New Driver** → **Import** for each driver you need from `Hubitat/Hubspace/drivers/`.
+   - Click **Save** on each driver.
+3. **Add the App Instance**:
+   - Go to **Apps** → **Add User App** → **HubSpace Device Manager**.
+
+### Option 3: Developer CLI Deployment (Direct to Hub)
+
+If you are developing locally from this repository, you can lint, deploy, and tail logs directly against your hub over LAN:
+
+```bash
+# 1. Register your hub once in local hubs.json (git-ignored)
+python3 .agents/skills/_scripts/hubs_config.py add --name main --ip 192.168.1.100 --port 8080
+
+# 2. Run the Hubitat sandbox linter before deploying
+python3 .agents/skills/_scripts/hub_lint.py Hubitat/Hubspace/app/HubspaceDeviceManager.groovy
+
+# 3. Deploy the app update directly to the hub
+python3 .agents/skills/_scripts/hub_deploy.py \
+  --kind app \
+  --source Hubitat/Hubspace/app/HubspaceDeviceManager.groovy \
+  --name "HubSpace Device Manager" \
+  --hub main
+
+# 4. Tail live hub logs filtered to the app
+python3 .agents/skills/_scripts/hub_logtail.py --ip 192.168.1.100 --name "HubSpace Device Manager" --seconds 60
+```
+
+---
+
+## ⚙️ Configuration & Upgrading
+
+### App Settings
+
+| Setting | Description | Required |
+|---------|-------------|----------|
+| **HubSpace Username / Email** | Your HubSpace account email | Initial login |
+| **HubSpace Password** | Your HubSpace password (automatically cleared once `refreshToken` is stored) | Initial login / re-auth |
+| **Or Paste Refresh Token** | Optional fallback to connect directly with an existing HubSpace refresh token | Optional |
+| **Verification Code (OTP)** | Appears automatically when HubSpace challenges login with 2FA | When prompted |
+| **Poll interval (sec)** | Background state sync interval (default: `60`; commands also trigger a 2s refresh) | Yes |
+| **Enable debug logging** | Verbose diagnostics including unhandled HubSpace state keys (default: `false`) | No |
+
+### First-Time Login
+
+1. Open **HubSpace Device Manager** in Hubitat **Apps**.
+2. Enter your HubSpace email and password, then click **Connect to HubSpace**.
+3. If HubSpace sends an email/SMS verification code (OTP), enter it in **Verification Code (OTP)** and click **Submit Verification Code**.
+4. Once connected, click **Discover and Add Devices**, select the devices to install, and click **Done**.
+
+### Upgrading from v0.3.x (Former `bridge-node` Users)
+
+1. Update `HubspaceDeviceManager.groovy` via HPM, manual import, or `hub_deploy.py`.
+2. Open **HubSpace Device Manager** and click **Done**.
+   - Any existing `refreshToken` from v0.3.0 is migrated automatically and legacy bridge settings (`nodeBridgeUrl`, `healthSeconds`) are cleaned up.
+3. You can safely stop and remove your old `bridge-node` server.
 
 ---
 
 ## 🔧 Troubleshooting
 
-### Common Issues
+### Authentication Failures / OTP
+- Verify your credentials work in the HubSpace mobile app.
+- If HubSpace prompts for a verification code, enter it within 5 minutes and click **Submit Verification Code**.
+- If your refresh token is ever revoked (HTTP `400`/`401`), re-enter your password and click **Connect to HubSpace** (or paste a fresh refresh token).
 
-#### Bridge Server Won't Start
-
-**Problem**: Server fails to start with module errors
-```
-Error: Cannot find module 'express'
-```
-
-**Solution**: 
-```bash
-cd bridge-node
-npm install
-```
-
-#### Authentication Failures
-
-**Problem**: "Invalid credentials" error in Hubitat logs
-
-**Solutions**:
-1. Verify HubSpace credentials work in the mobile app
-2. Check bridge server URL is accessible from Hubitat hub
-3. Ensure bridge server is running (`curl http://your-server:3000/health`)
-
-#### Devices Not Discovered
-
-**Problem**: Device discovery returns empty list
-
-**Solutions**:
-1. Verify you have devices in your HubSpace mobile app
-2. Check debug logging for authentication errors
-3. Restart bridge server and try again
-
-#### Connection Timeouts
-
-**Problem**: Hubitat can't reach bridge server
-
-**Solutions**:
-1. Verify network connectivity between Hubitat and bridge server
-2. Check firewall settings on bridge server host
-3. Try accessing bridge health endpoint: `http://your-server:3000/health`
+### Devices Not Updating or Unavailable
+- Click **Refresh Token Now** and **Test Connection** in the app UI to verify cloud connectivity.
+- Devices returning HTTP `403`/`404` are marked `not present` / `unavailable` until the next **Discover Devices Now** run.
 
 ### Debug Logging
-
-Enable debug logging in the Hubitat device preferences to see detailed communication logs:
-
-```
-[INFO] HubSpace: Authenticating with bridge server
-[DEBUG] Bridge response: {"sessionId":"abc123","accountId":"456789"}
-[INFO] HubSpace: Discovered 5 devices
-[DEBUG] Device: Smart Light (ID: 12345) - Type: light
-```
-
-### Health Check
-
-The bridge server provides a health endpoint to verify it's running correctly:
-
-```bash
-curl http://your-bridge-server:3000/health
-```
-
-Expected response:
-```json
-{
-  "status": "ok",
-  "uptime": 3600,
-  "sessions": 1,
-  "version": "0.3.0"
-}
-```
+- Enable **Enable debug logging** in **Polling & Logging** temporarily when troubleshooting, then turn it back off so HubSpace's verbose unhandled state keys (such as `color-sequence-v2` framebuffers) don't clutter hub logs.
 
 ---
 
-## 🤝 Contributing
+## 🛠️ Development
 
-🌟 **Help improve HubSpace integration!** 🌟
+### Repository Structure
 
-| Type | Description | How to Help |
-|------|-------------|-------------|
-| 🐛 **Bug Reports** | Found an issue? | [Open an issue](https://github.com/neerpatel/Hubitat/issues) |
-| ✨ **Device Support** | New device type? | Test and submit device capabilities |
-| 🔧 **Code Contributions** | Want to code? | Fork, develop, and submit a PR |
-| 📖 **Documentation** | Improve docs | Help us make setup even easier |
-
-### Development Guidelines
-
-- Follow TypeScript best practices for bridge server
-- Use Groovy conventions for Hubitat drivers  
-- Test thoroughly with actual HubSpace devices
-- Document any new features or device support
-- Update device compatibility table when adding support
+```
+Hubitat/
+├── Hubitat/
+│   ├── repository.json                       # HPM repository descriptor
+│   └── Hubspace/
+│       ├── packageManifest.json              # HPM package manifest
+│       ├── release-notes.md                  # Hubitat integration release notes
+│       ├── app/
+│       │   └── HubspaceDeviceManager.groovy  # Direct-to-cloud app (OAuth, OTP, polling, routing)
+│       └── drivers/                          # 13 HubSpace Groovy device drivers
+├── docs/
+│   └── Hubspace.md                           # This guide
+└── .agents/skills/_scripts/                  # Hubitat lint, deploy, pull, and logtail CLI scripts
+```
 
 ### Testing Checklist
 
 Before submitting changes:
-- [ ] Bridge server starts without errors
-- [ ] Authentication flow works with valid credentials
-- [ ] Device discovery returns expected devices
-- [ ] Device commands work (on/off, dimming, etc.)
-- [ ] State updates reflect in Hubitat correctly
-- [ ] Error handling works for invalid inputs
+- [ ] `hub_lint.py` passes with `0` findings on modified Groovy files
+- [ ] App/driver saves cleanly in Hubitat with zero sandbox compile errors
+- [ ] OAuth login / OTP / `Refresh Token Now` succeed
+- [ ] Device discovery, 60s async batch polling, and commands (`on`, `off`, `setLevel`, etc.) work with zero `LimitExceededException` warnings
 
 ---
 
-## 📬 Support & Community
+## 📄 License & Credit
 
-[![GitHub Issues](https://img.shields.io/badge/GitHub-Issues-red)](https://github.com/neerpatel/Hubitat/issues) [![GitHub Discussions](https://img.shields.io/badge/GitHub-Discussions-blue)](https://github.com/neerpatel/Hubitat/discussions)
+Licensed under **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [LICENSE](../LICENSE).
 
-**Questions? Ideas? Need help?**  
-We'd love to hear from you!
-
-- 🐛 **Bug reports**: [GitHub Issues](https://github.com/neerpatel/Hubitat/issues)
-- 💬 **General discussion**: [GitHub Discussions](https://github.com/neerpatel/Hubitat/discussions)
-- 📖 **Documentation**: Check our [Wiki](https://github.com/neerpatel/Hubitat/wiki)
-- 🔧 **HubSpace specific**: Tag issues with `hubspace` label
-
-### 🌟 Star this repo if it helped you! 🌟
-
----
-
-## 📄 License
-
-This project is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)**.
-
-**What this means:**
-- ✅ **Freedom to use** - Use this software for any purpose
-- ✅ **Freedom to study** - Access and examine the source code
-- ✅ **Freedom to modify** - Make changes and improvements
-- ✅ **Freedom to distribute** - Share copies with others
-- ⚠️ **Copyleft requirement** - Derivative works must also be AGPL-3.0
-- ⚠️ **Network use provision** - If you run this software on a server, you must provide source code to users
-
-For the complete license text, see the [LICENSE](../LICENSE) file in the repository root.
-
-## Credit
-Additionally, show these projects some love, as I was inspired by their work to make this project : 
-- Inspired by: https://github.com/jdeath/Hubspace-Homeassistant and https://github.com/Expl0dingBanana/aioafero
-- App structure and device management patterns adapted from: https://github.com/DaveGut/HubitatActive
-
-
----
-
-**Made with ❤️ for Hubitat and Home Automation communities**
+- Inspired by [Hubspace-Homeassistant](https://github.com/jdeath/Hubspace-Homeassistant) and [aioafero](https://github.com/Expl0dingBanana/aioafero)
+- App structure and device management patterns adapted from [HubitatActive](https://github.com/DaveGut/HubitatActive)
