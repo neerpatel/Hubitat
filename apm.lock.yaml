@@ -1,0 +1,1001 @@
+lockfile_version: '4'
+apm_version: 0.39.4
+manifest_targets:
+- antigravity
+- claude
+- codex
+- copilot
+dependencies:
+- repo_url: jbaruch/hubitat-dev
+  name: hubitat-dev
+  host: github.com
+  resolved_commit: 1fa312d488fc2a27a4acdc5b0abe8dd69f24f58d
+  version: unknown
+  package_type: skill_bundle
+  deployed_files:
+  - .agents/skills/debug
+  - .agents/skills/debug/LICENSE
+  - .agents/skills/debug/SKILL.md
+  - .agents/skills/deploy
+  - .agents/skills/deploy/LICENSE
+  - .agents/skills/deploy/SKILL.md
+  - .agents/skills/device-command
+  - .agents/skills/device-command/LICENSE
+  - .agents/skills/device-command/SKILL.md
+  - .agents/skills/device-migration
+  - .agents/skills/device-migration/LICENSE
+  - .agents/skills/device-migration/SKILL.md
+  - .agents/skills/device-removal
+  - .agents/skills/device-removal/LICENSE
+  - .agents/skills/device-removal/SKILL.md
+  - .agents/skills/device-sequence
+  - .agents/skills/device-sequence/LICENSE
+  - .agents/skills/device-sequence/SKILL.md
+  - .agents/skills/firmware-update
+  - .agents/skills/firmware-update/LICENSE
+  - .agents/skills/firmware-update/SKILL.md
+  - .agents/skills/hub-config
+  - .agents/skills/hub-config/LICENSE
+  - .agents/skills/hub-config/SKILL.md
+  - .agents/skills/hub-config/state-schema.md
+  - .agents/skills/lint-review
+  - .agents/skills/lint-review/LICENSE
+  - .agents/skills/lint-review/SKILL.md
+  - .agents/skills/mcp-connector
+  - .agents/skills/mcp-connector/LICENSE
+  - .agents/skills/mcp-connector/SKILL.md
+  - .agents/skills/mesh-health
+  - .agents/skills/mesh-health/LICENSE
+  - .agents/skills/mesh-health/SKILL.md
+  - .agents/skills/scaffold
+  - .agents/skills/scaffold/LICENSE
+  - .agents/skills/scaffold/SKILL.md
+  - .agents/skills/sensor-onboarding
+  - .agents/skills/sensor-onboarding/LICENSE
+  - .agents/skills/sensor-onboarding/SKILL.md
+  - .agents/skills/test
+  - .agents/skills/test/LICENSE
+  - .agents/skills/test/SKILL.md
+  - .agents/skills/test/example.md
+  - .claude/skills/debug
+  - .claude/skills/debug/LICENSE
+  - .claude/skills/debug/SKILL.md
+  - .claude/skills/deploy
+  - .claude/skills/deploy/LICENSE
+  - .claude/skills/deploy/SKILL.md
+  - .claude/skills/device-command
+  - .claude/skills/device-command/LICENSE
+  - .claude/skills/device-command/SKILL.md
+  - .claude/skills/device-migration
+  - .claude/skills/device-migration/LICENSE
+  - .claude/skills/device-migration/SKILL.md
+  - .claude/skills/device-removal
+  - .claude/skills/device-removal/LICENSE
+  - .claude/skills/device-removal/SKILL.md
+  - .claude/skills/device-sequence
+  - .claude/skills/device-sequence/LICENSE
+  - .claude/skills/device-sequence/SKILL.md
+  - .claude/skills/firmware-update
+  - .claude/skills/firmware-update/LICENSE
+  - .claude/skills/firmware-update/SKILL.md
+  - .claude/skills/hub-config
+  - .claude/skills/hub-config/LICENSE
+  - .claude/skills/hub-config/SKILL.md
+  - .claude/skills/hub-config/state-schema.md
+  - .claude/skills/lint-review
+  - .claude/skills/lint-review/LICENSE
+  - .claude/skills/lint-review/SKILL.md
+  - .claude/skills/mcp-connector
+  - .claude/skills/mcp-connector/LICENSE
+  - .claude/skills/mcp-connector/SKILL.md
+  - .claude/skills/mesh-health
+  - .claude/skills/mesh-health/LICENSE
+  - .claude/skills/mesh-health/SKILL.md
+  - .claude/skills/scaffold
+  - .claude/skills/scaffold/LICENSE
+  - .claude/skills/scaffold/SKILL.md
+  - .claude/skills/sensor-onboarding
+  - .claude/skills/sensor-onboarding/LICENSE
+  - .claude/skills/sensor-onboarding/SKILL.md
+  - .claude/skills/test
+  - .claude/skills/test/LICENSE
+  - .claude/skills/test/SKILL.md
+  - .claude/skills/test/example.md
+  deployed_file_hashes:
+    .agents/skills/debug/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .agents/skills/debug/SKILL.md: sha256:7842e39a5a8f81a4061197b07455806abe050bce662a1b9cd18a9c7bb9dc5a4c
+    .agents/skills/deploy/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .agents/skills/deploy/SKILL.md: sha256:b9ccefa887a555fc9f88b2755ad3dc5b65050ad7a7fc24ed36311e34ae5f47dc
+    .agents/skills/device-command/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .agents/skills/device-command/SKILL.md: sha256:041eef8eb720d5d6e3d32ff8d3fa754aac3692b48e7a77267429736ce64c4a69
+    .agents/skills/device-migration/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .agents/skills/device-migration/SKILL.md: sha256:3d7b7a616641fc63fdb3a32d2ee574e2656bdbfff5439a8f08fca1c3ffdf28df
+    .agents/skills/device-removal/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .agents/skills/device-removal/SKILL.md: sha256:bd8cf5d6846950e25f12457c034646ac808ab255ea6669c9a0a9196d5f6d312c
+    .agents/skills/device-sequence/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .agents/skills/device-sequence/SKILL.md: sha256:0a278ee25902d19724fc3e1eeb8092ec349a95d95dbd3b56d65d2b044ff72424
+    .agents/skills/firmware-update/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .agents/skills/firmware-update/SKILL.md: sha256:12deab0929cdb62ae9764164b47515f94df7155b2124811ca06207b84536f474
+    .agents/skills/hub-config/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .agents/skills/hub-config/SKILL.md: sha256:31f81ca63ea2408b08d6ff840d9777e07d20e06b776ebef680dc3df803ef6d50
+    .agents/skills/hub-config/state-schema.md: sha256:0d175215e9959027a06275715aa25a2ed1d0da1f96f813f3a2589a79a13e5aff
+    .agents/skills/lint-review/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .agents/skills/lint-review/SKILL.md: sha256:e699230141080065ff4c6366c01a924eca6738df5e1fe4072a406991177efed9
+    .agents/skills/mcp-connector/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .agents/skills/mcp-connector/SKILL.md: sha256:f8b8094a078f102c5dfeb5a32704cc5793a99bf383c4cc332f6bd1c39c198b27
+    .agents/skills/mesh-health/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .agents/skills/mesh-health/SKILL.md: sha256:0bf11ed50c65c56471b8bdc7c086bf6298ac5d3020189a66491147f08f531e48
+    .agents/skills/scaffold/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .agents/skills/scaffold/SKILL.md: sha256:23ace70583ecc69c09192bb710d4fa8b6369c3c608eeb10c3254fae487b2f82b
+    .agents/skills/sensor-onboarding/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .agents/skills/sensor-onboarding/SKILL.md: sha256:d3272bdf2ca6a8022b4e559831ea1d3e95bf9446468aacc32a7ed4a21b15e1af
+    .agents/skills/test/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .agents/skills/test/SKILL.md: sha256:d855c2e361ce8c01093ca443037fac120729a0d76b29cf22d364db49209e9ea7
+    .agents/skills/test/example.md: sha256:754480bdf93e24221e3f01c7c638f44e3e6c0402b5daea453547dfab3c4e2e2b
+    .claude/skills/debug/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .claude/skills/debug/SKILL.md: sha256:7842e39a5a8f81a4061197b07455806abe050bce662a1b9cd18a9c7bb9dc5a4c
+    .claude/skills/deploy/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .claude/skills/deploy/SKILL.md: sha256:b9ccefa887a555fc9f88b2755ad3dc5b65050ad7a7fc24ed36311e34ae5f47dc
+    .claude/skills/device-command/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .claude/skills/device-command/SKILL.md: sha256:041eef8eb720d5d6e3d32ff8d3fa754aac3692b48e7a77267429736ce64c4a69
+    .claude/skills/device-migration/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .claude/skills/device-migration/SKILL.md: sha256:3d7b7a616641fc63fdb3a32d2ee574e2656bdbfff5439a8f08fca1c3ffdf28df
+    .claude/skills/device-removal/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .claude/skills/device-removal/SKILL.md: sha256:bd8cf5d6846950e25f12457c034646ac808ab255ea6669c9a0a9196d5f6d312c
+    .claude/skills/device-sequence/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .claude/skills/device-sequence/SKILL.md: sha256:0a278ee25902d19724fc3e1eeb8092ec349a95d95dbd3b56d65d2b044ff72424
+    .claude/skills/firmware-update/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .claude/skills/firmware-update/SKILL.md: sha256:12deab0929cdb62ae9764164b47515f94df7155b2124811ca06207b84536f474
+    .claude/skills/hub-config/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .claude/skills/hub-config/SKILL.md: sha256:31f81ca63ea2408b08d6ff840d9777e07d20e06b776ebef680dc3df803ef6d50
+    .claude/skills/hub-config/state-schema.md: sha256:0d175215e9959027a06275715aa25a2ed1d0da1f96f813f3a2589a79a13e5aff
+    .claude/skills/lint-review/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .claude/skills/lint-review/SKILL.md: sha256:e699230141080065ff4c6366c01a924eca6738df5e1fe4072a406991177efed9
+    .claude/skills/mcp-connector/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .claude/skills/mcp-connector/SKILL.md: sha256:f8b8094a078f102c5dfeb5a32704cc5793a99bf383c4cc332f6bd1c39c198b27
+    .claude/skills/mesh-health/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .claude/skills/mesh-health/SKILL.md: sha256:0bf11ed50c65c56471b8bdc7c086bf6298ac5d3020189a66491147f08f531e48
+    .claude/skills/scaffold/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .claude/skills/scaffold/SKILL.md: sha256:23ace70583ecc69c09192bb710d4fa8b6369c3c608eeb10c3254fae487b2f82b
+    .claude/skills/sensor-onboarding/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .claude/skills/sensor-onboarding/SKILL.md: sha256:d3272bdf2ca6a8022b4e559831ea1d3e95bf9446468aacc32a7ed4a21b15e1af
+    .claude/skills/test/LICENSE: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+    .claude/skills/test/SKILL.md: sha256:d855c2e361ce8c01093ca443037fac120729a0d76b29cf22d364db49209e9ea7
+    .claude/skills/test/example.md: sha256:754480bdf93e24221e3f01c7c638f44e3e6c0402b5daea453547dfab3c4e2e2b
+  content_hash: sha256:73bc59015f5ab95734b07611db1321c44ad72782955955a75a1a4abbb8b2850f
+  carried_licenses:
+  - path: skills/debug/LICENSE
+    source: LICENSE
+    hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+  - path: skills/deploy/LICENSE
+    source: LICENSE
+    hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+  - path: skills/device-command/LICENSE
+    source: LICENSE
+    hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+  - path: skills/device-migration/LICENSE
+    source: LICENSE
+    hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+  - path: skills/device-removal/LICENSE
+    source: LICENSE
+    hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+  - path: skills/device-sequence/LICENSE
+    source: LICENSE
+    hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+  - path: skills/firmware-update/LICENSE
+    source: LICENSE
+    hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+  - path: skills/hub-config/LICENSE
+    source: LICENSE
+    hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+  - path: skills/lint-review/LICENSE
+    source: LICENSE
+    hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+  - path: skills/mcp-connector/LICENSE
+    source: LICENSE
+    hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+  - path: skills/mesh-health/LICENSE
+    source: LICENSE
+    hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+  - path: skills/scaffold/LICENSE
+    source: LICENSE
+    hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+  - path: skills/sensor-onboarding/LICENSE
+    source: LICENSE
+    hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+  - path: skills/test/LICENSE
+    source: LICENSE
+    hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+deployments:
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/debug
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/debug/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/debug/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:7842e39a5a8f81a4061197b07455806abe050bce662a1b9cd18a9c7bb9dc5a4c
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/deploy
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/deploy/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/deploy/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:b9ccefa887a555fc9f88b2755ad3dc5b65050ad7a7fc24ed36311e34ae5f47dc
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/device-command
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/device-command/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/device-command/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:041eef8eb720d5d6e3d32ff8d3fa754aac3692b48e7a77267429736ce64c4a69
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/device-migration
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/device-migration/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/device-migration/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:3d7b7a616641fc63fdb3a32d2ee574e2656bdbfff5439a8f08fca1c3ffdf28df
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/device-removal
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/device-removal/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/device-removal/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:bd8cf5d6846950e25f12457c034646ac808ab255ea6669c9a0a9196d5f6d312c
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/device-sequence
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/device-sequence/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/device-sequence/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:0a278ee25902d19724fc3e1eeb8092ec349a95d95dbd3b56d65d2b044ff72424
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/firmware-update
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/firmware-update/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/firmware-update/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:12deab0929cdb62ae9764164b47515f94df7155b2124811ca06207b84536f474
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/hub-config
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/hub-config/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/hub-config/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:31f81ca63ea2408b08d6ff840d9777e07d20e06b776ebef680dc3df803ef6d50
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/hub-config/state-schema.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:0d175215e9959027a06275715aa25a2ed1d0da1f96f813f3a2589a79a13e5aff
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/lint-review
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/lint-review/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/lint-review/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:e699230141080065ff4c6366c01a924eca6738df5e1fe4072a406991177efed9
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/mcp-connector
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/mcp-connector/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/mcp-connector/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:f8b8094a078f102c5dfeb5a32704cc5793a99bf383c4cc332f6bd1c39c198b27
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/mesh-health
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/mesh-health/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/mesh-health/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:0bf11ed50c65c56471b8bdc7c086bf6298ac5d3020189a66491147f08f531e48
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/scaffold
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/scaffold/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/scaffold/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:23ace70583ecc69c09192bb710d4fa8b6369c3c608eeb10c3254fae487b2f82b
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/sensor-onboarding
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/sensor-onboarding/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/sensor-onboarding/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:d3272bdf2ca6a8022b4e559831ea1d3e95bf9446468aacc32a7ed4a21b15e1af
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/test
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/test/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/test/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:d855c2e361ce8c01093ca443037fac120729a0d76b29cf22d364db49209e9ea7
+- kind: project-relative
+  target: antigravity
+  value: .agents/skills/test/example.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:754480bdf93e24221e3f01c7c638f44e3e6c0402b5daea453547dfab3c4e2e2b
+- kind: project-relative
+  target: claude
+  value: .claude/skills/debug
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/debug/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: claude
+  value: .claude/skills/debug/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:7842e39a5a8f81a4061197b07455806abe050bce662a1b9cd18a9c7bb9dc5a4c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/deploy
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/deploy/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: claude
+  value: .claude/skills/deploy/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:b9ccefa887a555fc9f88b2755ad3dc5b65050ad7a7fc24ed36311e34ae5f47dc
+- kind: project-relative
+  target: claude
+  value: .claude/skills/device-command
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/device-command/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: claude
+  value: .claude/skills/device-command/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:041eef8eb720d5d6e3d32ff8d3fa754aac3692b48e7a77267429736ce64c4a69
+- kind: project-relative
+  target: claude
+  value: .claude/skills/device-migration
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/device-migration/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: claude
+  value: .claude/skills/device-migration/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:3d7b7a616641fc63fdb3a32d2ee574e2656bdbfff5439a8f08fca1c3ffdf28df
+- kind: project-relative
+  target: claude
+  value: .claude/skills/device-removal
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/device-removal/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: claude
+  value: .claude/skills/device-removal/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:bd8cf5d6846950e25f12457c034646ac808ab255ea6669c9a0a9196d5f6d312c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/device-sequence
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/device-sequence/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: claude
+  value: .claude/skills/device-sequence/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:0a278ee25902d19724fc3e1eeb8092ec349a95d95dbd3b56d65d2b044ff72424
+- kind: project-relative
+  target: claude
+  value: .claude/skills/firmware-update
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/firmware-update/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: claude
+  value: .claude/skills/firmware-update/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:12deab0929cdb62ae9764164b47515f94df7155b2124811ca06207b84536f474
+- kind: project-relative
+  target: claude
+  value: .claude/skills/hub-config
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/hub-config/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: claude
+  value: .claude/skills/hub-config/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:31f81ca63ea2408b08d6ff840d9777e07d20e06b776ebef680dc3df803ef6d50
+- kind: project-relative
+  target: claude
+  value: .claude/skills/hub-config/state-schema.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:0d175215e9959027a06275715aa25a2ed1d0da1f96f813f3a2589a79a13e5aff
+- kind: project-relative
+  target: claude
+  value: .claude/skills/lint-review
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/lint-review/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: claude
+  value: .claude/skills/lint-review/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:e699230141080065ff4c6366c01a924eca6738df5e1fe4072a406991177efed9
+- kind: project-relative
+  target: claude
+  value: .claude/skills/mcp-connector
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/mcp-connector/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: claude
+  value: .claude/skills/mcp-connector/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:f8b8094a078f102c5dfeb5a32704cc5793a99bf383c4cc332f6bd1c39c198b27
+- kind: project-relative
+  target: claude
+  value: .claude/skills/mesh-health
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/mesh-health/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: claude
+  value: .claude/skills/mesh-health/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:0bf11ed50c65c56471b8bdc7c086bf6298ac5d3020189a66491147f08f531e48
+- kind: project-relative
+  target: claude
+  value: .claude/skills/scaffold
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/scaffold/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: claude
+  value: .claude/skills/scaffold/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:23ace70583ecc69c09192bb710d4fa8b6369c3c608eeb10c3254fae487b2f82b
+- kind: project-relative
+  target: claude
+  value: .claude/skills/sensor-onboarding
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/sensor-onboarding/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: claude
+  value: .claude/skills/sensor-onboarding/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:d3272bdf2ca6a8022b4e559831ea1d3e95bf9446468aacc32a7ed4a21b15e1af
+- kind: project-relative
+  target: claude
+  value: .claude/skills/test
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/test/LICENSE
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:77f56bbe887f925bfe034f5aeb22a39955a1025eb2636573667e3b2da196a809
+- kind: project-relative
+  target: claude
+  value: .claude/skills/test/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:d855c2e361ce8c01093ca443037fac120729a0d76b29cf22d364db49209e9ea7
+- kind: project-relative
+  target: claude
+  value: .claude/skills/test/example.md
+  runtime: null
+  scope: project
+  owners:
+  - jbaruch/hubitat-dev
+  active_owner: jbaruch/hubitat-dev
+  content_hash: sha256:754480bdf93e24221e3f01c7c638f44e3e6c0402b5daea453547dfab3c4e2e2b

@@ -6,3 +6,6 @@ Hubitat/Hubspace/app/Hubspace
 logs
 tmp/research
 tmp/scripts
+
+# APM dependencies
+apm_modules/
