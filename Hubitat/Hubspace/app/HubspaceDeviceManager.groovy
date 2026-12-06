@@ -319,7 +319,7 @@ def mainPage() {
       }
     }
     section("Polling & Logging") {
-      input "pollSeconds", "number", title: "Poll interval (sec)", defaultValue: 30, required: true
+      input "pollSeconds", "number", title: "Poll interval (sec)", defaultValue: 60, required: true
       input "debugLogging", "bool", title: "Enable debug logging", defaultValue: false, required: false
     }
     section("Actions") {
@@ -416,7 +416,7 @@ def initialize() {
   if (state.knownIds == null) state.knownIds = []
   if (state.lastPolled == null) state.lastPolled = [:]
   state.pollInFlightAt = null
-  int pollSec = Math.max(15, ((settings.pollSeconds ?: 30) as int))
+  int pollSec = Math.max(15, ((settings.pollSeconds ?: 60) as int))
   if (pollSec < 60) {
     schedule("*/${pollSec} * * * * ?", "pollAll")
   } else {
