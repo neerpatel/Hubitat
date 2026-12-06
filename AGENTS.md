@@ -2,27 +2,25 @@
 
 ## Project Structure & Architecture
 
-This repo centers on the HubSpace integration for Hubitat. The Hubitat app lives in `Hubitat/Hubspace/app/HubspaceDeviceManager.groovy` and owns OAuth, discovery, polling, and command routing. Device drivers live in `Hubitat/Hubspace/drivers/` with one Groovy file per device type, for example `Light.groovy`, `Fan.groovy`, and `Thermostat.groovy`. The optional bridge server lives in `bridge-node/` and exposes the cloud proxy used by the Hubitat app. Long-form setup and protocol notes belong in `docs/`, especially `docs/Hubspace.md`.
+This repo centers on the native HubSpace integration for Hubitat (no external bridge server). The Hubitat app lives in `Hubitat/Hubspace/app/HubspaceDeviceManager.groovy` and directly owns HubSpace OAuth (PKCE S256 + two-step OTP), automatic `refresh_token` rotation, device discovery, async batch polling, and command routing against `accounts.hubspaceconnect.com`, `api2.afero.net`, and `semantics2.afero.net`. Device drivers live in `Hubitat/Hubspace/drivers/` with one Groovy file per device type, for example `Light.groovy`, `Fan.groovy`, and `Thermostat.groovy`. Long-form setup, deployment, and troubleshooting notes belong in `docs/Hubspace.md`.
 
-## Build, Test, and Development Commands
+## Build, Lint, and Deployment Commands
 
-- `cd bridge-node && npm install`: install bridge dependencies.
-- `cd bridge-node && npm start`: run the bridge with Node.
-- `cd bridge-node && npm run dev`: run the bridge with `nodemon`.
-- `curl http://localhost:3000/health`: quick bridge smoke test.
-- `bash setup.sh`: provision the deployment host and PM2 layout.
-- `bash post-deploy.sh`: refresh bridge dependencies after deploy.
+- `python3 .agents/skills/_scripts/hub_lint.py <file.groovy>`: run the offline Hubitat sandbox linter before deploying.
+- `python3 .agents/skills/_scripts/hubs_config.py list`: check configured local Hubitat hubs (`hubs.json` is git-ignored).
+- `python3 .agents/skills/_scripts/hub_deploy.py --kind app --source Hubitat/Hubspace/app/HubspaceDeviceManager.groovy --name "HubSpace Device Manager" --hub main`: deploy app code directly to the hub.
+- `python3 .agents/skills/_scripts/hub_logtail.py --ip <hub-ip> --name "HubSpace Device Manager" --seconds 60`: tail live hub logs.
 
-Hubitat Groovy files are loaded through the Hubitat admin UI, not a local build tool. Import the app/driver code, run discovery, then verify device events in hub logs.
+Hubitat Groovy files can also be installed or updated via Hubitat Package Manager (`Hubitat/Hubspace/packageManifest.json`) or imported manually through **Apps Code** / **Drivers Code** in the Hubitat admin UI.
 
 ## Coding Style & Naming Conventions
 
-Use 4 spaces in both Groovy and JavaScript. Keep Groovy script-style and Hubitat-native: `UpperCamelCase.groovy` filenames, Hubitat capability names, and helper methods before lifecycle handlers when practical. Use `camelCase` for methods and variables. In the bridge, follow the existing CommonJS and minimal Express style; avoid adding abstraction unless a second caller needs it.
+Use 2–4 space consistent indentation matching the touched Groovy file. Keep Groovy script-style and Hubitat-native: `UpperCamelCase.groovy` filenames, Hubitat capability names, `menu:` and `singleThreaded: true` in app definitions, and helper methods before lifecycle handlers when practical. Use `camelCase` for methods and variables. Follow Hubitat sandbox constraints (no `getClass()`, `sleep()`, `println()`, or disallowed imports) and deduplicate `sendEvent`/`updateDataValue` writes to avoid `LimitExceededException`.
 
 ## Testing & Validation
 
-There is no committed automated test suite yet, so keep validation targeted and reproducible. For Hubitat changes, include manual steps such as `on`, `setLevel`, `lock`, or `setThermostatMode`, plus the observed log output. For bridge changes, verify `/health`, `/devices`, `/state/:id`, and `/command/:id` with `curl`.
+Always run `hub_lint.py` (expect `0` findings) and verify changes on a live hub or offline Groovy harness. For Hubitat changes, include manual steps such as `on`, `setLevel`, `lock`, or `setThermostatMode`, plus observed log output confirming clean polling and token refresh.
 
 ## Commits, PRs, and Releases
 
-Follow the repo's existing Conventional Commit pattern: `feat(scope): ...`, `fix(scope): ...`, or `chore: ...`. PRs should explain what changed, why, affected device types, and how you validated it. If behavior changes, bump versions in the touched Groovy files (`appVersion()` or `deviceVer()`), update `Hubitat/Hubspace/packageManifest.json` when needed, and add a new top entry to the matching `release-notes.md`. Never commit credentials or log raw account secrets.
+Follow the repo's existing Conventional Commit pattern: `feat(scope): ...`, `fix(scope): ...`, or `chore: ...`. PRs should explain what changed, why, affected device types, and how you validated it. If behavior changes, bump versions in the touched Groovy files (`appVersion()` or `deviceVer()`), update `Hubitat/Hubspace/packageManifest.json` when needed, and add a new top entry to `Hubitat/Hubspace/release-notes.md`. Never commit credentials, `hubs.json`, `.env`, or log raw account secrets.
