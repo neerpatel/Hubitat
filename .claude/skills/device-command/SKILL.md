@@ -20,7 +20,7 @@ Establish the hub (`--ip <addr>` or `--hub <name>`), the device (`--device <id>`
 Read the device's real commands before sending one:
 
 ```
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_device_command.py --ip <addr> --device <id> --list
+python3 .agents/skills/_scripts/hub_device_command.py --ip <addr> --device <id> --list
 ```
 
 Output is one JSON object listing each command's `name`, `parameters` (declared types, in order), `relatedAttribute`, and `capability` (false marks a driver custom command). Match the intended command and its argument types against this list — `setZoneWaterTime` takes a number, and a string fails oddly. The run in Step 3 rejects a name absent from this surface. Proceed to Step 3.
@@ -28,7 +28,7 @@ Output is one JSON object listing each command's `name`, `parameters` (declared 
 ## Step 3 — Run the command
 
 ```
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_device_command.py --ip <addr> --device <id> --command <name> [--arg <v> ...]
+python3 .agents/skills/_scripts/hub_device_command.py --ip <addr> --device <id> --command <name> [--arg <v> ...]
 ```
 
 Argument contract, exit codes, and output shape: `skills/_scripts/hub_device_command.py` module docstring. The script validates the command against the surface, coerces each `--arg` to its declared type, POSTs `/device/runmethod`, then re-reads the command's `relatedAttribute` from `currentStates` and reports whether it moved. `--arg` is repeatable and positional. Proceed to Step 4.

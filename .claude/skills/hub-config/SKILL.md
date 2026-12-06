@@ -15,7 +15,7 @@ This skill is an action router — pick the step that matches the user's intent 
 Create a fresh, empty config (refuses to overwrite an existing one without `--force`):
 
 ```
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hubs_config.py init [--path hubs.json]
+python3 .agents/skills/_scripts/hubs_config.py init [--path hubs.json]
 ```
 
 Then chain to **Add** to register the first hub.
@@ -23,7 +23,7 @@ Then chain to **Add** to register the first hub.
 ## Step 2 — Add a hub
 
 ```
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hubs_config.py add --name <name> --ip <addr> [--port 8080] [--default]
+python3 .agents/skills/_scripts/hubs_config.py add --name <name> --ip <addr> [--port 8080] [--default]
 ```
 
 The first hub added becomes the default automatically. Creates the file if it does not exist. Finish here.
@@ -31,7 +31,7 @@ The first hub added becomes the default automatically. Creates the file if it do
 ## Step 3 — Set the default hub
 
 ```
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hubs_config.py set-default --name <name>
+python3 .agents/skills/_scripts/hubs_config.py set-default --name <name>
 ```
 
 Finish here.
@@ -39,7 +39,7 @@ Finish here.
 ## Step 4 — Remove a hub
 
 ```
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hubs_config.py remove --name <name>
+python3 .agents/skills/_scripts/hubs_config.py remove --name <name>
 ```
 
 If the removed hub was the default, another becomes default automatically. Finish here.
@@ -47,7 +47,7 @@ If the removed hub was the default, another becomes default automatically. Finis
 ## Step 5 — List hubs
 
 ```
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hubs_config.py list
+python3 .agents/skills/_scripts/hubs_config.py list
 ```
 
 Print the configured hubs and which is default. Finish here.

@@ -26,7 +26,7 @@ For a failure that already happened, reach for history instead of a live tail:
 When the complaint is "this value looks wrong" or "this sensor seems stuck", census the device's channels before tailing anything. One attribute can be dead while every other channel on the same device reports normally, which defeats both device-level liveness heuristics (`rules/state-vs-attributes.md`).
 
 ```bash
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_device_events.py \
+python3 .agents/skills/_scripts/hub_device_events.py \
   --hub <hub> --device <id> [--expect-attribute <name>]
 ```
 
@@ -39,7 +39,7 @@ Have the source in hand so the log can be read against it. Proceed to Step 2.
 ## Step 2 — Tail, filtered
 
 ```
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_logtail.py --ip <addr> \
+python3 .agents/skills/_scripts/hub_logtail.py --ip <addr> \
     [--socket logsocket|eventsocket] [--name "<name>"] [--min-level debug] [--seconds N | --follow]
 ```
 

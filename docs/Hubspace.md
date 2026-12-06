@@ -4,8 +4,8 @@
 
 ![Node.js](https://img.shields.io/badge/Node.js-18+-green) ![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue) ![Hubitat](https://img.shields.io/badge/Hubitat-Compatible-orange) ![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue)
 
-🌟 **Bridge your Hubitat hub with HubSpace cloud devices effortlessly!**  
-Control lights, fans, and smart devices through a secure OAuth proxy that connects your local Hubitat hub with the HubSpace cloud ecosystem.
+🌟 **Connect your Hubitat hub directly to HubSpace cloud devices — no external bridge server required!**  
+Control lights, fans, blinds, thermostats, humidifiers, dehumidifiers, locks, valves, and more natively from Hubitat using direct OAuth PKCE authentication, two-step OTP, and automatic refresh-token rotation. *(The legacy `bridge-node/` server remains in the repo as an optional reference.)*
 
 ---
 
@@ -26,22 +26,25 @@ Control lights, fans, and smart devices through a secure OAuth proxy that connec
 ## 🏗️ System Architecture
 
 ```
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   Hubitat Hub   │◄──►│   Bridge Server │◄──►│  HubSpace Cloud │
-│                 │    │   (Node.js)     │    │   (OAuth API)   │
-│  ┌─────────────┐│    │                 │    │                 │
-│  │   Device    ││    │  ┌─────────────┐│    │  ┌─────────────┐│
-│  │  Manager    ││    │  │   Express   ││    │  │   Devices   ││
-│  │             ││    │  │   Server    ││    │  │  & State    ││
-│  └─────────────┘│    │  └─────────────┘│    │  └─────────────┘│
-└─────────────────┘    └─────────────────┘    └─────────────────┘
+┌───────────────────────────┐        ┌──────────────────────────────┐
+│        Hubitat Hub        │◄──────►│        HubSpace Cloud        │
+│                           │ HTTPS  │                              │
+│  ┌─────────────────────┐  │        │  ┌────────────────────────┐  │
+│  │  HubSpace Device    │  │        │  │ accounts.hubspace...   │  │
+│  │  Manager (App)      │  │        │  │ (OAuth PKCE / OTP /    │  │
+│  │  + 13 Child Drivers │  │        │  │  Refresh Tokens)       │  │
+│  └─────────────────────┘  │        │  └────────────────────────┘  │
+│                           │        │  ┌────────────────────────┐  │
+│                           │        │  │ semantics2.afero.net   │  │
+│                           │        │  │ (Devices, State, Cmds) │  │
+│                           │        │  └────────────────────────┘  │
+└───────────────────────────┘        └──────────────────────────────┘
 ```
 
 **Data Flow:**
-1. Hubitat Device Manager authenticates with Bridge Server
-2. Bridge Server handles OAuth flow with HubSpace Cloud
-3. Real-time device state synchronization
-4. Secure command relay for device control
+1. HubSpace Device Manager authenticates directly with HubSpace (`accounts.hubspaceconnect.com`) via PKCE S256 (+ OTP if challenged) and stores the `refreshToken` (clearing the password).
+2. Hubitat proactively refreshes tokens on a schedule and retries automatically on `401`.
+3. Device discovery, state polling, and commands communicate directly with `api2.afero.net` and `semantics2.afero.net`.
 
 ---
 
@@ -93,18 +96,17 @@ Control lights, fans, and smart devices through a secure OAuth proxy that connec
 
 | Setting | Description | Required |
 |---------|-------------|----------|
-| **HubSpace Username** | Your HubSpace account email | ✅ Yes |
-| **HubSpace Password** | Your HubSpace account password (cleared after login once refresh token is stored) | Initial login / reauth |
-| **Bridge Server URL** | URL of your running bridge server | ✅ Yes |
+| **HubSpace Username / Email** | Your HubSpace account email | ✅ Initial login |
+| **HubSpace Password** | Your HubSpace account password (cleared automatically once `refreshToken` is stored) | Initial login / reauth |
+| **Or Paste Refresh Token** | Optional fallback to bootstrap directly from an existing refresh token | Optional |
+| **Verification Code (OTP)** | Appears automatically if HubSpace challenges login with 2FA | When prompted |
 | **Polling Interval** | Device state refresh frequency (seconds) | No (default: 30) |
-| **Enable Debug Logging** | Detailed logging for troubleshooting | No |
 
 ### Example Configuration
 
 ```
-Bridge Server URL: http://192.168.1.100:3000
-HubSpace Username: your-email@domain.com
-HubSpace Password: your-password
+HubSpace Username / Email: your-email@domain.com
+HubSpace Password: your-password (cleared after login)
 Polling Interval: 30
 ```
 

@@ -22,7 +22,7 @@ Run `Skill(skill: "lint-review")` on the source first. A deploy of code with a `
 ## Step 3 — Deploy
 
 ```
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_deploy.py \
+python3 .agents/skills/_scripts/hub_deploy.py \
     --kind <kind> --source <file.groovy> [--name "<name>" | --id <id>] [--hub <name> | --ip <addr>]
 ```
 

@@ -24,10 +24,10 @@ logged (coding-policy `rules/no-secrets.md`). Proceed to Step 2.
 Do not assume the tool set from the reference snapshot. List it live:
 
 ```
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_mcp.py list-tools --hub <name>
+python3 .agents/skills/_scripts/hub_mcp.py list-tools --hub <name>
 ```
 
-Argument/output contract: `.tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_mcp.py` module docstring. Add `--schemas` for input
+Argument/output contract: `.agents/skills/_scripts/hub_mcp.py` module docstring. Add `--schemas` for input
 schemas, `--ip <addr>` or `--url http://<ip>/mcp` instead of `--hub`. If the call returns `401`, the
 token was rejected — fix the token before continuing. Proceed to Step 3.
 
@@ -53,7 +53,7 @@ When the user named a device or scene ambiguously, resolve it to an id before ac
 guessing:
 
 ```
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_mcp.py call hubitat_search_devices --args '{"query":"patio"}' --hub <name>
+python3 .agents/skills/_scripts/hub_mcp.py call hubitat_search_devices --args '{"query":"patio"}' --hub <name>
 ```
 
 Confirm the match against the returned id/label, then proceed to Step 6.
@@ -78,7 +78,7 @@ Send the control tool with the resolved id/name (adding `--allow-sensitive` for 
 confirmed in Step 7):
 
 ```
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_mcp.py call hubitat_lock --args '{"device":"Front Door"}' --allow-sensitive --hub <name>
+python3 .agents/skills/_scripts/hub_mcp.py call hubitat_lock --args '{"device":"Front Door"}' --allow-sensitive --hub <name>
 ```
 
 `isError:true` in the result is the tool reporting a failure (bad args, guard, device miss) — surface

@@ -24,9 +24,9 @@ Read `GET /device/fullJson/<id>` and confirm the device landed on a real built-i
 Name the device by **function and position** (`<function> - <position>`), qualifying even a single-sensor unit so a second sensor later does not force a rename (`rules/data-collection.md`). The rename is a `POST /device/update` mutation carrying the full field set, the current `version` stamp, and a **destructive mesh-boolean trap** (`skills/_reference/endpoints.md`). The update script owns the field set, the boolean encoding and the fresh-`version` read — never hand-build the POST:
 
 ```bash
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_device_update.py \
+python3 .agents/skills/_scripts/hub_device_update.py \
   --hub <hub> --device <id> --noop        # prove the round-trip first
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_device_update.py \
+python3 .agents/skills/_scripts/hub_device_update.py \
   --hub <hub> --device <id> --set label="<function> - <position>"
 ```
 
@@ -37,7 +37,7 @@ Argument contract and output shape: `skills/_scripts/hub_device_update.py` modul
 This is the step that decides whether the collected data still exists tomorrow. `maxEvents` defaults to **11 changes per attribute** (`rules/data-collection.md`); raise it before relying on the hub as a buffer, through the same script as Step 4:
 
 ```bash
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_device_update.py \
+python3 .agents/skills/_scripts/hub_device_update.py \
   --hub <hub> --device <id> --set maxEvents=1000
 ```
 
@@ -68,7 +68,7 @@ For each subscription-driven app that should now watch this sensor, open its con
 Verify at the app's live subscriptions, not at the page:
 
 ```bash
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_app_subscriptions.py \
+python3 .agents/skills/_scripts/hub_app_subscriptions.py \
   --hub <hub> --app <appId> --attribute <event> --expect-device <deviceId>
 ```
 

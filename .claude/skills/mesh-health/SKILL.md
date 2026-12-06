@@ -26,7 +26,7 @@ Proceed to Step 2.
 ## Step 2 — Run the analyzer
 
 ```
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_mesh.py --ip <addr> [--radio zwave|zigbee|both] [--no-probe]
+python3 .agents/skills/_scripts/hub_mesh.py --ip <addr> [--radio zwave|zigbee|both] [--no-probe]
 ```
 
 Argument contract, output shape, and every flag/rank rule: `skills/_scripts/hub_mesh.py` module docstring.
@@ -96,7 +96,7 @@ signal (LQI/RSSI) and sequence continuity (soft missed-frame hints). When a susp
 confirming, tail its live traffic:
 
 ```
-python3 .tessl/plugins/jbaruch/hubitat-dev/skills/_scripts/hub_radiolog.py --ip <addr> --radio zigbee|zwave \
+python3 .agents/skills/_scripts/hub_radiolog.py --ip <addr> --radio zigbee|zwave \
     [--name "<device>" | --node <decimal> | --dni <hex> | --device-id <id>] --summary [--seconds N]
 ```
 

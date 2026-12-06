@@ -3,23 +3,23 @@
  *  HubSpace Device Manager (App)
  *
  *  Purpose:
- *  - Connects Hubitat to HubSpace via the local Node bridge (bridge-node).
- *  - Manages login/session, discovery of devices, child creation, polling,
- *    and routing commands from children to HubSpace function classes.
+ *  - Connects Hubitat directly to HubSpace cloud APIs (no bridge required).
+ *  - Manages OAuth PKCE login, two-step OTP verification, automatic refresh-token
+ *    rotation, device discovery, child creation, polling, and command routing.
  *
  *  Key Features:
- *  - Preferences for bridge URL and HubSpace credentials (username/password).
- *  - Connects to bridge: POST /login; stores session/accountId.
- *  - Discovery: GET /devices; normalizes list; add selected as child devices.
- *  - Polling: GET /state/{id}; translates function states to Hubitat events.
- *  - Commands: PUT /command/{id}; maps Hubitat actions to HubSpace functions via sendHsCommand.
- *  - Health: /health periodic checks with status in app page.
+ *  - Direct OAuth login (PKCE S256) + two-step OTP verification against
+ *    accounts.hubspaceconnect.com, plus optional manual refresh-token bootstrap.
+ *  - Automatic token refresh & rotation; account password is cleared after login.
+ *  - Discovery: GET semantics2.afero.net/v1/accounts/{id}/metadevices.
+ *  - Polling: GET semantics2.afero.net/v1/accounts/{id}/metadevices/{devId}/state.
+ *  - Commands: PUT semantics2.afero.net/v1/accounts/{id}/metadevices/{devId}/state.
  *  - Versioned logging: appVersion() is included in key log points.
  *
  *  Notes:
- *  - No credentials are logged. Session ID is shown for diagnostics only.
+ *  - No credentials or raw tokens are logged.
  *  - Function class mapping/event translation lives in updateFromState/processStateValue.
- *  - Drivers call parent.sendHsCommand to hit the bridge.
+ *  - Drivers call parent.sendHsCommand / parent.sendHsCommands.
  *
  *  Credit:
  *  - Inspired by: https://github.com/jdeath/Hubspace-Homeassistant and https://github.com/Expl0dingBanana/aioafero
@@ -27,8 +27,15 @@
  *  ====================================================================
  */
 
+import groovy.transform.Field
+import java.util.concurrent.ConcurrentHashMap
+
+@Field static final ConcurrentHashMap<String, ConcurrentHashMap<String, String>> LAST_EMITTED = new ConcurrentHashMap<>()
+@Field static final ConcurrentHashMap<String, ConcurrentHashMap<String, String>> DEVICE_META_CACHE = new ConcurrentHashMap<>()
+@Field static final ConcurrentHashMap<String, Map> RAW_DEVICE_CACHE = new ConcurrentHashMap<>()
+
 // Version helper (Kasa-style): include in logs and diagnostics
-String appVersion() { return "0.3.0" }
+String appVersion() { return "0.4.4" }
 
 
 definition(
@@ -36,12 +43,14 @@ definition(
   namespace: "neerpatel/hubspace",
   author: "Neer Patel",
   version: appVersion(),
-  importUrl: "https://raw.githubusercontent.com/neerpatel/Hubitat/refs/heads/main/Hubitat/Hubspace/app/HubspaceDeviceManager.groovy", 
-  description: "Discover and control HubSpace devices via cloud API",
+  menu: "Integrations",
+  importUrl: "https://raw.githubusercontent.com/neerpatel/Hubitat/refs/heads/main/Hubitat/Hubspace/app/HubspaceDeviceManager.groovy",
+  description: "Discover and control HubSpace devices directly via HubSpace cloud API",
   iconUrl: "",
   iconX2Url: "",
   installOnOpen: true,
-  singleInstance: true
+  singleInstance: true,
+  singleThreaded: true
 )
 
 
@@ -55,54 +64,278 @@ preferences {
   page(name: "uninstalled")
 }
 
+// ===== HubSpace Cloud Constants & Low-Level Helpers =====
+
+private String hubspaceAuthBase()      { return "https://accounts.hubspaceconnect.com/auth/realms/thd" }
+private String hubspaceAuthOrigin()    { return "https://accounts.hubspaceconnect.com" }
+private String hubspaceApiBase()       { return "https://api2.afero.net" }
+private String hubspaceDataBase()      { return "https://semantics2.afero.net" }
+private String hubspaceClientId()      { return "hubspace_android" }
+private String hubspaceRedirectUri()   { return "hubspace-app://loginredirect" }
+private String hubspaceRequestedWith() { return "io.afero.partner.hubspace" }
+private String hubspaceUserAgent()     { return "Mozilla/5.0 (Linux; Android 15; Hubitat Groovy Build/test; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/138.0.7204.63 Mobile Safari/537.36" }
+private Long hubspaceRefreshBufferMs() { return 10000L }
+private Long hubspaceOtpTtlMs()        { return 5L * 60L * 1000L }
+
+private Map hubspaceDefaultHeaders(Map extra = [:]) {
+  // Do NOT set 'accept-encoding: gzip' manually; Hubitat's Apache HttpClient
+  // disables automatic decompression when a caller supplies Accept-Encoding.
+  Map headers = ["User-Agent": hubspaceUserAgent()]
+  if (extra) { headers.putAll(extra) }
+  return headers
+}
+
+private Map buildPkcePair() {
+  String verifier = ""
+  while (verifier.length() < 64) {
+    verifier += java.util.UUID.randomUUID().toString().replace("-", "")
+  }
+  verifier = verifier.take(64)
+  byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(verifier.getBytes("UTF-8"))
+  String challenge = digest.encodeBase64().toString().replace("+", "-").replace("/", "_").replace("=", "")
+  return [verifier: verifier, challenge: challenge]
+}
+
+private String urlEncode(value) {
+  return java.net.URLEncoder.encode(value?.toString() ?: "", "UTF-8")
+}
+
+private String urlDecode(String value) {
+  return java.net.URLDecoder.decode(value ?: "", "UTF-8")
+}
+
+private String toQueryString(Map params) {
+  return (params ?: [:]).collect { k, v -> "${urlEncode(k)}=${urlEncode(v)}" }.join("&")
+}
+
+private String authUrl(String path, Map query = [:]) {
+  String clean = path?.startsWith("/") ? path.substring(1) : (path ?: "")
+  String qs = toQueryString(query)
+  return qs ? "${hubspaceAuthBase()}/${clean}?${qs}" : "${hubspaceAuthBase()}/${clean}"
+}
+
+private String apiUrl(String path) {
+  String clean = path?.startsWith("/") ? path.substring(1) : (path ?: "")
+  return "${hubspaceApiBase()}/${clean}"
+}
+
+private String dataUrl(String path) {
+  String clean = path?.startsWith("/") ? path.substring(1) : (path ?: "")
+  return "${hubspaceDataBase()}/${clean}"
+}
+
+private String readResponseText(resp) {
+  if (resp == null) return null
+  def body = null
+  try { body = resp.data } catch (ignored) {}
+  if (body == null) {
+    try { body = resp.getData() } catch (ignored) {}
+  }
+  if (body == null) return null
+  if (body instanceof String) return body
+  if (body instanceof java.io.StringReader) {
+    try { return body.text } catch (ignored) {}
+  }
+  if (body instanceof java.io.ByteArrayInputStream) {
+    try { return body.getText("UTF-8") } catch (ignored) {}
+  }
+  try {
+    if (body.respondsTo("getText")) {
+      return body.getText()?.toString()
+    }
+  } catch (ignored) {}
+  try { return body.toString() } catch (ignored) {}
+  return null
+}
+
+private Map collectHeaders(resp) {
+  Map headers = [:].withDefault { [] }
+  List rawSets = []
+  try { if (resp?.headers != null) rawSets << resp.headers } catch (ignored) {}
+  try { if (resp?.allHeaders != null) rawSets << resp.allHeaders } catch (ignored) {}
+  try { if (resp?.getHeaders() != null) rawSets << resp.getHeaders() } catch (ignored) {}
+
+  rawSets.each { raw ->
+    if (raw instanceof Map) {
+      raw.each { k, v -> addHeaderValues(headers, k?.toString(), v) }
+    } else if (raw instanceof Collection) {
+      raw.each { h -> addHeaderObject(headers, h) }
+    } else if (raw instanceof Object[]) {
+      raw.each { h -> addHeaderObject(headers, h) }
+    } else {
+      addHeaderObject(headers, raw)
+    }
+  }
+
+  return headers.collectEntries { String k, List v ->
+    [(k.toLowerCase()): v.findAll { it != null }.collect { it.toString() }.unique()]
+  }
+}
+
+private void addHeaderObject(Map headers, header) {
+  if (header == null) return
+  String name = null
+  def value = null
+  try { name = header?.name?.toString() } catch (ignored) {}
+  try { if (!name && header?.respondsTo("getName")) name = header.getName()?.toString() } catch (ignored) {}
+  try { value = header?.value } catch (ignored) {}
+  try { if (value == null && header?.respondsTo("getValue")) value = header.getValue() } catch (ignored) {}
+  addHeaderValues(headers, name, value)
+}
+
+private void addHeaderValues(Map headers, String name, value) {
+  if (!name || value == null) return
+  if (value instanceof Collection) {
+    value.each { headers[name] << it?.toString() }
+  } else if (value instanceof Object[]) {
+    value.each { headers[name] << it?.toString() }
+  } else {
+    headers[name] << value.toString()
+  }
+}
+
+private String firstHeader(Map headers, String name) {
+  List values = headers?."${name?.toLowerCase()}"
+  return values ? values[0]?.toString() : null
+}
+
+private Map parseCookieMap(Map headers, Map existing = [:]) {
+  Map<String, String> jar = [:]
+  if (existing) { jar.putAll(existing) }
+  List rawCookies = headers?."set-cookie" ?: []
+  rawCookies.each { String cookie ->
+    String pair = cookie?.split(";", 2)?.getAt(0)?.trim()
+    if (pair && pair.contains("=")) {
+      List parts = pair.split("=", 2) as List
+      String k = parts[0]?.trim()
+      String v = parts.size() > 1 ? parts[1]?.trim() : ""
+      if (k) { jar[k] = v }
+    }
+  }
+  String header = jar.collect { k, v -> "${k}=${v}" }.join("; ")
+  return [jar: jar, cookieHeader: header]
+}
+
+private Map parseJsonMap(data, String text = null) {
+  if (data instanceof Map) return data
+  if (!text) return [:]
+  try {
+    def parsed = new groovy.json.JsonSlurper().parseText(text)
+    return (parsed instanceof Map) ? parsed : [:]
+  } catch (ignored) {
+    return [:]
+  }
+}
+
+private Map doHttp(String method, Map params) {
+  Map result = [:]
+  def handler = { resp ->
+    result = [
+      status : resp?.status,
+      data   : (resp?.data instanceof Map || resp?.data instanceof List) ? resp.data : null,
+      text   : readResponseText(resp),
+      headers: collectHeaders(resp)
+    ]
+  }
+  if (method == "GET") {
+    httpGet(params, handler)
+  } else if (method == "POST") {
+    httpPost(params, handler)
+  } else if (method == "PUT") {
+    httpPut(params, handler)
+  } else {
+    throw new IllegalArgumentException("Unsupported HTTP method: ${method}")
+  }
+  return result
+}
+
+private String extractFromHtml(String html, String pattern) {
+  def matcher = (html ?: "") =~ pattern
+  return matcher ? matcher[0][1]?.toString() : null
+}
+
+private String extractAuthCode(String url) {
+  def matcher = (url ?: "") =~ /[?&]code=([^&]+)/
+  return matcher ? urlDecode(matcher[0][1].toString()) : null
+}
+
+private String extractFormAction(String html, String formId) {
+  String qId = java.util.regex.Pattern.quote(formId)
+  String action = extractFromHtml(html, "(?is)<form[^>]*id=[\"']${qId}[\"'][^>]*action=[\"']([^\"']+)[\"']")
+  if (!action) {
+    action = extractFromHtml(html, "(?is)<form[^>]*action=[\"']([^\"']+)[\"'][^>]*id=[\"']${qId}[\"']")
+  }
+  if (!action) return null
+  action = action.replace("&amp;", "&")
+  if (action.startsWith("/")) {
+    action = "${hubspaceAuthOrigin()}${action}"
+  }
+  return action
+}
+
+private String queryParamValue(String url, String key) {
+  String qKey = java.util.regex.Pattern.quote(key)
+  return extractFromHtml(url ?: "", "(?i)[?&]${qKey}=([^&]+)")
+}
+
+private String hiddenField(String html, String fieldName) {
+  String qName = java.util.regex.Pattern.quote(fieldName)
+  String pA = "(?is)<input[^>]*name=[\"']${qName}[\"'][^>]*value=[\"']([^\"']*)[\"']"
+  String pB = "(?is)<input[^>]*value=[\"']([^\"']*)[\"'][^>]*name=[\"']${qName}[\"']"
+  return extractFromHtml(html, pA) ?: extractFromHtml(html, pB)
+}
+
+// ===== UI Pages =====
+
 def mainPage() {
+  migrateLegacyBridgeState()
   dynamicPage(name: "mainPage", title: "HubSpace Device Manager", install: true, uninstall: true) {
-    section("Bridge & Credentials") {
-      input "nodeBridgeUrl", "text", title: "Bridge Server URL", description: "e.g., http://192.168.1.100:3000", required: true
-      input "username", "text", title: "HubSpace Username/Email", required: true
-      input "password", "password", title: "HubSpace Password", description: (state.refreshToken ? "Optional while refresh token is active; only needed for re-authentication" : "Required for initial login"), required: (!state.refreshToken)
-      if (state.otpSessionId) {
+    section("HubSpace Cloud Account") {
+      input "username", "text", title: "HubSpace Username / Email", required: (!state.hsRefreshToken)
+      input "password", "password", title: "HubSpace Password",
+        description: (state.hsRefreshToken ? "Optional while refresh token is active; only needed for re-authentication" : "Required for initial login (cleared once refresh token is stored)"),
+        required: (!state.hsRefreshToken && !settings.manualRefreshToken)
+      if (!hasHubspaceSession()) {
+        input "manualRefreshToken", "password", title: "Or Paste Refresh Token (Optional Fallback)",
+          description: "Bypass password login by pasting an existing HubSpace refresh token", required: false
+      }
+      if (state.pendingOtp) {
         paragraph "🔐 HubSpace requested a verification code (OTP). Enter it below and click Submit Verification Code."
         input "otpCode", "text", title: "Verification Code (OTP)", required: false
         input name: "submitOtp", type: "button", title: "Submit Verification Code"
       }
-      if (state.nodeSessionId) {
-        paragraph "✅ Connected to bridge"
-        paragraph "Session: ${state.nodeSessionId}"
-        if (state.nodeBridgeAccountId) { paragraph "Account ID: ${state.nodeBridgeAccountId}" }
-        if (state.refreshToken) { paragraph "Refresh token stored (password cleared after login)" }
-        input name: "testBridge", type: "button", title: "Test Bridge Connection"
-        input name: "disconnectBridge", type: "button", title: "Disconnect Bridge"
+      if (hasHubspaceSession()) {
+        String expiresStr = state.hsTokenExpiry ? new Date((state.hsTokenExpiry as Long)).toString() : "unknown"
+        String lastRefStr = state.hsLastRefreshAt ? new Date((state.hsLastRefreshAt as Long)).toString() : "never"
+        paragraph "✅ Connected directly to HubSpace Cloud\nAccount ID: ${state.hsAccountId}\nToken expires: ${expiresStr}\nLast refreshed: ${lastRefStr}\nRefresh token stored (password cleared after login)"
+        input name: "refreshTokenNow", type: "button", title: "Refresh Token Now"
+        input name: "testConnection", type: "button", title: "Test Connection"
+        input name: "disconnectHubspace", type: "button", title: "Disconnect HubSpace"
       } else {
-        input name: "connectBridge", type: "button", title: "Connect to Bridge"
+        if (state.hsLastAuthError) {
+          paragraph "⚠️ Last auth error: ${state.hsLastAuthError}"
+        }
+        input name: "connectHubspace", type: "button", title: "Connect to HubSpace"
       }
     }
-    section("Health Monitoring") {
-      input "healthSeconds", "number", title: "Health check interval (sec)", defaultValue: 120, required: true
-      def h = state.bridgeHealth ?: [:]
-      def stamp = h.last ? new Date(h.last) : 'never'
-      def status = h.status ?: 'unknown'
-      def extra = (h.status == 'ok') ? "uptime=${h.uptime}s sessions=${h.sessions} version=${h.version}" : (h.error ?: '')
-      paragraph "Bridge Health: ${status} (${extra})\nLast checked: ${stamp}"
-      input name: "checkHealth", type: "button", title: "Check Health Now"
-    }
-    section("Polling") {
-      input "pollSeconds", "number", title: "Poll interval (sec)", defaultValue: 30, required: true
+    section("Polling & Logging") {
+      input "pollSeconds", "number", title: "Poll interval (sec)", defaultValue: 60, required: true
+      input "debugLogging", "bool", title: "Enable debug logging", defaultValue: false, required: false
     }
     section("Actions") {
       input name: "discoverNow", type: "button", title: "Discover Devices Now"
       if (getChildDevices()?.size() > 0) {
-        paragraph "Discovered devices: ${getChildDevices().size()}"
+        paragraph "Installed child devices: ${getChildDevices().size()}"
       }
       href "removeDevicesPage", title: "Remove Installed Devices", description: "Select and remove HubSpace child devices"
     }
     section("Device Discovery & Add") {
-      paragraph "Use the bridge to discover HubSpace devices, then select which to add."
-      href "addDevicesPage", title: "Discover and Add Devices", description: "Scan via bridge and choose devices to install"
+      paragraph "Scan your HubSpace cloud account, then select which devices to add."
+      href "addDevicesPage", title: "Discover and Add Devices", description: "Scan HubSpace cloud and choose devices to install"
       href "listDevices", title: "List Discovered Devices", description: "Show discovered devices and install state"
     }
     section("Uninstall") {
-      paragraph "Uninstall all the devices"  
+      paragraph "Uninstall all the devices"
       href "uninstalled", title: "Uninstall all Devices", description: "Select and remove HubSpace child devices"
     }
   }
@@ -113,18 +346,15 @@ def uninstalled() {
   log.info "Uninstalling all HubSpace devices"
   def childDevice = getAllChildDevices()
   log.info "Found child device: ${childDevice.size()}"
-   getAllChildDevices().each {
-        log.info "Attempting to remove child device ${it.deviceNetworkId}"
-        lines << "<p style='font-size:14px'>${it.deviceNetworkId}</p>"
-        log.info "Removing child device ${it.deviceNetworkId}"
-        deleteChildDevice(it.deviceNetworkId)
-        lines << "<p style='font-size:14px'>${it.deviceNetworkId}</p>"
-        log.info "Removed child device ${it.deviceNetworkId}"
-      }
-      lines << "<p style='font-size:14px'>All child devices removed.</p>"
+  getAllChildDevices().each {
+    log.info "Attempting to remove child device ${it.deviceNetworkId}"
+    lines << "<p style='font-size:14px'>${it.deviceNetworkId}</p>"
+    deleteChildDevice(it.deviceNetworkId)
+    log.info "Removed child device ${it.deviceNetworkId}"
+  }
+  lines << "<p style='font-size:14px'>All child devices removed.</p>"
   return dynamicPage(name: "uninstalled", title: "Uninstalling Devices", install: false) {
     section("Removing all child devices...") {
-     
       paragraph "<p style='font-size:14px'>${lines.join('\n')}</p>"
     }
   }
@@ -133,298 +363,687 @@ def uninstalled() {
 // Handle app page buttons
 void appButtonHandler(String btn) {
   if (btn == "discoverNow") {
-    log.debug "HubSpace Bridge: manual discovery requested"
+    log.debug "HubSpace: manual discovery requested"
     refreshIndexAndDiscover()
-  } else if (btn == "connectBridge") {
-    log.debug "HubSpace Bridge: bridge connection requested"
-    connectToNodeBridge()
+  } else if (btn == "connectHubspace") {
+    log.debug "HubSpace: cloud connection requested"
+    connectToHubspace()
   } else if (btn == "submitOtp") {
-    log.debug "HubSpace Bridge: OTP verification submitted"
-    submitOtpToNodeBridge()
-  } else if (btn == "testBridge") {
-    log.debug "HubSpace Bridge: bridge test requested"
-    testNodeBridgeConnection()
-  } else if (btn == "disconnectBridge") {
-    log.debug "HubSpace Bridge: bridge disconnect requested"
-    state.nodeSessionId = null
-    state.refreshToken = null
-    state.otpSessionId = null
+    log.debug "HubSpace: OTP verification submitted"
+    submitOtpToHubspace()
+  } else if (btn == "refreshTokenNow") {
+    log.debug "HubSpace: manual token refresh requested"
+    try {
+      refreshHubspaceToken(true)
+      log.info "HubSpace token refreshed successfully (app v${appVersion()})"
+    } catch (Throwable t) {
+      log.error "HubSpace manual token refresh failed (app v${appVersion()}): ${t?.message}"
+    }
+  } else if (btn == "testConnection") {
+    log.debug "HubSpace: connection test requested"
+    testHubspaceConnection()
+  } else if (btn == "disconnectHubspace") {
+    log.debug "HubSpace: disconnect requested"
+    clearHubspaceAuthState(null, true)
     app?.removeSetting("otpCode")
-    log.info "Disconnected from Node.js bridge"
-  } else if (btn == "checkHealth") {
-    log.debug "HubSpace Bridge: health check requested"
-    healthCheck(true)
+    app?.removeSetting("manualRefreshToken")
+    log.info "Disconnected from HubSpace cloud (app v${appVersion()})"
   }
 }
 
 def installed() { initialize() }
-def updated()  { unschedule(); initialize() }
+def updated()   { unschedule(); initialize() }
 
 def initialize() {
   log.debug "Initializing HubspaceDeviceManager v${appVersion()}"
-  if (!state.nodeSessionId || !settings.nodeBridgeUrl) {
-    log.info "Bridge not connected (app v${appVersion()}). Configure URL and connect."
+  migrateLegacyBridgeState()
+
+  if (!hasHubspaceSession() && state.hsRefreshToken) {
+    try {
+      loginWithRefreshToken(state.hsRefreshToken as String)
+    } catch (Throwable t) {
+      log.warn "HubSpace: could not restore session from stored refresh token on init: ${t?.message}"
+    }
+  }
+
+  if (!hasHubspaceSession()) {
+    log.info "HubSpace not connected (app v${appVersion()}). Configure credentials and connect."
     return
   }
-  
+
   // Seed discovery list on init so the Add Devices page has content
   discoverDevices()
   if (state.knownIds == null) state.knownIds = []
   if (state.lastPolled == null) state.lastPolled = [:]
-  schedule("*/${Math.max(15, pollSeconds)} * * * * ?", pollAll)
-  // Health monitor
-  schedule("*/${Math.max(30, (settings.healthSeconds ?: 120) as int)} * * * * ?", healthCheck)
+  state.pollInFlightAt = null
+  int pollSec = Math.max(15, ((settings.pollSeconds ?: 60) as int))
+  if (pollSec < 60) {
+    schedule("*/${pollSec} * * * * ?", "pollAll")
+  } else {
+    int mins = Math.max(1, (int) Math.round(pollSec / 60.0))
+    schedule("0 */${mins} * * * ?", "pollAll")
+  }
+  // Proactive token refresh safety schedule (runs every 15 minutes)
+  runEvery15Minutes("scheduledTokenRefresh")
 }
 
-
-private extractFromHtml(String html, String pattern) {
-  def matcher = html =~ pattern
-  return matcher ? matcher[0][1] : null
+private void migrateLegacyBridgeState() {
+  // Strip bulky raw payloads from state.devices (moved to in-memory RAW_DEVICE_CACHE in v0.4.4)
+  if (state.devices instanceof Map) {
+    state.devices.each { k, v ->
+      if (v instanceof Map && v.containsKey("raw")) {
+        v.remove("raw")
+      }
+    }
+  }
+  // Carry forward any v0.3.0 refreshToken seamlessly on in-place upgrade
+  if (!state.hsRefreshToken && state.refreshToken) {
+    state.hsRefreshToken = state.refreshToken
+    log.info "HubSpace: migrated existing refreshToken from v0.3.0 state"
+  }
+  if (state.nodeSessionId != null || state.nodeBridgeAccountId != null || state.bridgeHealth != null || state.refreshToken != null || state.otpSessionId != null) {
+    state.remove("nodeSessionId")
+    state.remove("nodeBridgeAccountId")
+    state.remove("bridgeHealth")
+    state.remove("refreshToken")
+    state.remove("otpSessionId")
+  }
+  try {
+    if (settings?.containsKey("nodeBridgeUrl")) { app?.removeSetting("nodeBridgeUrl") }
+    if (settings?.containsKey("healthSeconds")) { app?.removeSetting("healthSeconds") }
+  } catch (ignored) {}
 }
 
-private extractAuthCode(String url) {
-  def matcher = url =~ /code=([^&]*)/
-  return matcher ? java.net.URLDecoder.decode(matcher[0][1], "UTF-8") : null
+// ===== Direct HubSpace OAuth, OTP & Token Refresh =====
+
+private Boolean hasHubspaceSession() {
+  return !!(state.hsRefreshToken && (state.hsIdToken || state.hsAccessToken) && state.hsAccountId)
+}
+
+private String currentHubspaceBearer() {
+  return (state.hsIdToken ?: state.hsAccessToken)?.toString()
+}
+
+private Boolean isTokenNearExpiry() {
+  Long expiryMs = (state.hsTokenExpiry ?: 0L) as Long
+  return (expiryMs <= 0L) || (now() >= (expiryMs - hubspaceRefreshBufferMs()))
+}
+
+private void clearHubspaceAuthState(String reason = null, Boolean clearRefresh = false) {
+  state.hsAccessToken = null
+  state.hsIdToken = null
+  state.hsTokenExpiry = null
+  state.hsAccountId = null
+  state.pendingOtp = null
+  if (clearRefresh) {
+    state.hsRefreshToken = null
+    state.hsLastRefreshAt = null
+  }
+  state.hsLastAuthError = reason
+}
+
+private void applyHubspaceTokens(Map tokenJson, String fallbackRefreshToken = null) {
+  if (tokenJson?.id_token)     { state.hsIdToken = tokenJson.id_token.toString() }
+  if (tokenJson?.access_token) { state.hsAccessToken = tokenJson.access_token.toString() }
+  String nextRefresh = (tokenJson?.refresh_token ?: fallbackRefreshToken)?.toString()
+  if (nextRefresh) {
+    state.hsRefreshToken = nextRefresh
+    // Clear stored password once refresh token is persisted
+    app?.removeSetting("password")
+  }
+  Integer expiresIn = 0
+  try { expiresIn = ((tokenJson?.expires_in ?: 0) as Integer) } catch (ignored) {}
+  if (expiresIn > 0) {
+    state.hsTokenExpiry = now() + Math.max(0, expiresIn - 5) * 1000L
+  }
+  state.hsLastRefreshAt = now()
+  state.hsLastAuthError = null
+  state.pendingOtp = null
+  app?.removeSetting("otpCode")
+}
+
+private String resolveHubspaceAccountId() {
+  String bearer = currentHubspaceBearer()
+  if (!bearer) {
+    throw new IllegalStateException("Cannot resolve accountId without bearer token")
+  }
+  Map resp = doHttp("GET", [
+    uri        : apiUrl("/v1/users/me"),
+    headers    : hubspaceDefaultHeaders([
+      Authorization: "Bearer ${bearer}"
+    ]),
+    contentType: "application/json",
+    timeout    : 20
+  ])
+  Map me = parseJsonMap(resp.data, resp.text)
+  String accountId = me?.accountAccess?.getAt(0)?.account?.accountId?.toString()
+  if (!accountId) {
+    throw new IllegalStateException("Unable to resolve HubSpace accountId from /v1/users/me")
+  }
+  state.hsAccountId = accountId
+  return accountId
+}
+
+private void exchangeCodeForSession(String code, String verifier) {
+  Map tokenResp = doHttp("POST", [
+    uri               : authUrl("protocol/openid-connect/token"),
+    headers           : hubspaceDefaultHeaders([
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept        : "application/json"
+    ]),
+    body              : toQueryString([
+      grant_type   : "authorization_code",
+      client_id    : hubspaceClientId(),
+      redirect_uri : hubspaceRedirectUri(),
+      code         : code,
+      code_verifier: verifier
+    ]),
+    requestContentType: "application/x-www-form-urlencoded",
+    contentType       : "application/json",
+    timeout           : 20
+  ])
+
+  Map tokenJson = parseJsonMap(tokenResp.data, tokenResp.text)
+  if (!tokenJson?.access_token && !tokenJson?.id_token) {
+    throw new IllegalStateException("HubSpace token exchange failed (status ${tokenResp.status})")
+  }
+
+  applyHubspaceTokens(tokenJson)
+  resolveHubspaceAccountId()
+  log.info "[HubSpace] Connected directly (app v${appVersion()}). accountId=${state.hsAccountId}"
+}
+
+private void loginWithRefreshToken(String refreshToken) {
+  if (!refreshToken) {
+    throw new IllegalStateException("HubSpace refresh token is missing")
+  }
+  Map resp = doHttp("POST", [
+    uri               : authUrl("protocol/openid-connect/token"),
+    headers           : hubspaceDefaultHeaders([
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept        : "application/json"
+    ]),
+    body              : toQueryString([
+      grant_type   : "refresh_token",
+      client_id    : hubspaceClientId(),
+      refresh_token: refreshToken,
+      scope        : "openid email offline_access profile"
+    ]),
+    requestContentType: "application/x-www-form-urlencoded",
+    contentType       : "application/json",
+    timeout           : 20
+  ])
+
+  Map tokenJson = parseJsonMap(resp.data, resp.text)
+  if (!tokenJson?.access_token && !tokenJson?.id_token) {
+    throw new IllegalStateException("HubSpace refresh-token login failed (status ${resp.status})")
+  }
+
+  applyHubspaceTokens(tokenJson, refreshToken)
+  if (!state.hsAccountId) {
+    resolveHubspaceAccountId()
+  }
+  log.debug "[HubSpace] Token refreshed via refresh_token (app v${appVersion()})"
+}
+
+private void hubspaceLogin() {
+  if (!settings.username || !settings.password) {
+    throw new IllegalStateException("HubSpace username and password are required")
+  }
+
+  Map pkce = buildPkcePair()
+
+  // Step 1: GET Keycloak login page (textParser: true -> StringReader read via readResponseText)
+  Map authResp = doHttp("GET", [
+    uri            : authUrl("protocol/openid-connect/auth", [
+      response_type        : "code",
+      client_id            : hubspaceClientId(),
+      redirect_uri         : hubspaceRedirectUri(),
+      scope                : "openid offline_access",
+      code_challenge       : pkce.challenge,
+      code_challenge_method: "S256"
+    ]),
+    headers        : hubspaceDefaultHeaders([
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+    ]),
+    contentType    : "text/html",
+    textParser     : true,
+    followRedirects: false,
+    timeout        : 20
+  ])
+
+  String loginHtml = authResp.text ?: ""
+  Map cookieState = parseCookieMap(authResp.headers)
+  String action = extractFormAction(loginHtml, "kc-form-login")
+  String sessionCode = queryParamValue(action, "session_code") ?: hiddenField(loginHtml, "session_code")
+  String execution = queryParamValue(action, "execution") ?: hiddenField(loginHtml, "execution")
+  String tabId = queryParamValue(action, "tab_id") ?: hiddenField(loginHtml, "tab_id")
+
+  if (!action || !sessionCode || !execution || !tabId) {
+    log.error "[HubSpace] Login form parse failed (status=${authResp.status} htmlLen=${loginHtml.length()})"
+    throw new IllegalStateException("Unable to parse HubSpace login form (status ${authResp.status})")
+  }
+
+  // Step 2: POST credentials with session cookies and followRedirects: false
+  Map postResp = doHttp("POST", [
+    uri               : authUrl("login-actions/authenticate", [
+      session_code: sessionCode,
+      execution   : execution,
+      client_id   : hubspaceClientId(),
+      tab_id      : tabId
+    ]),
+    headers           : hubspaceDefaultHeaders([
+      "Content-Type"    : "application/x-www-form-urlencoded",
+      "x-requested-with": hubspaceRequestedWith(),
+      Accept            : "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      Cookie            : cookieState.cookieHeader
+    ]),
+    body              : toQueryString([
+      username    : settings.username,
+      password    : settings.password,
+      credentialId: ""
+    ]),
+    requestContentType: "application/x-www-form-urlencoded",
+    contentType       : "text/html",
+    textParser        : true,
+    followRedirects   : false,
+    timeout           : 20
+  ])
+
+  Map postCookieState = parseCookieMap(postResp.headers, cookieState.jar)
+  String postHtml = postResp.text ?: ""
+
+  // Handle two-step OTP challenge
+  if ((postResp.status as Integer) == 200 && postHtml.contains("kc-otp-login-form")) {
+    String otpAction = extractFormAction(postHtml, "kc-otp-login-form")
+    if (!otpAction) {
+      throw new IllegalStateException("HubSpace OTP form found but action URL is missing")
+    }
+    state.pendingOtp = [
+      actionUrl   : otpAction,
+      cookieJar   : postCookieState.jar,
+      cookieHeader: postCookieState.cookieHeader,
+      verifier    : pkce.verifier,
+      createdAt   : now()
+    ]
+    state.hsLastAuthError = null
+    log.info "[HubSpace] OTP verification required (app v${appVersion()}). Enter verification code in app UI."
+    return
+  }
+
+  String location = firstHeader(postResp.headers, "location")
+  String authCode = extractAuthCode(location)
+  if (!authCode) {
+    throw new IllegalStateException("HubSpace login did not return an auth code (status ${postResp.status}); verify credentials")
+  }
+
+  // Step 3 & 4: Exchange authorization code for tokens and resolve accountId
+  exchangeCodeForSession(authCode, pkce.verifier)
+}
+
+private void connectToHubspace() {
+  try {
+    String manualToken = settings.manualRefreshToken?.toString()?.trim()
+    if (manualToken) {
+      log.info "[HubSpace] Connecting using pasted refresh token (app v${appVersion()})"
+      loginWithRefreshToken(manualToken)
+      app?.removeSetting("manualRefreshToken")
+    } else if (settings.username && settings.password) {
+      log.info "[HubSpace] Starting direct OAuth login (app v${appVersion()})"
+      hubspaceLogin()
+    } else if (state.hsRefreshToken) {
+      log.info "[HubSpace] Restoring session from stored refresh token (app v${appVersion()})"
+      loginWithRefreshToken(state.hsRefreshToken as String)
+    } else {
+      state.hsLastAuthError = "Enter HubSpace username/password or a refresh token"
+      log.warn "[HubSpace] Credentials or refresh token required (app v${appVersion()})"
+    }
+  } catch (Throwable t) {
+    state.hsLastAuthError = t?.message ?: "Login failed"
+    log.error "[HubSpace] Connection failed (app v${appVersion()}): ${t?.message}"
+  }
+}
+
+private void submitOtpToHubspace() {
+  Map pending = (state.pendingOtp instanceof Map) ? state.pendingOtp : null
+  String codeInput = settings.otpCode?.toString()?.trim()
+  if (!pending || !pending.actionUrl || !codeInput) {
+    log.warn "[HubSpace] OTP session or verification code missing (app v${appVersion()})"
+    return
+  }
+  Long createdAt = (pending.createdAt ?: 0L) as Long
+  if (createdAt > 0L && (now() - createdAt) > hubspaceOtpTtlMs()) {
+    state.pendingOtp = null
+    app?.removeSetting("otpCode")
+    state.hsLastAuthError = "OTP session expired; click Connect to HubSpace to try again"
+    log.warn "[HubSpace] Pending OTP session expired (app v${appVersion()})"
+    return
+  }
+
+  try {
+    Map otpResp = doHttp("POST", [
+      uri               : pending.actionUrl.toString(),
+      headers           : hubspaceDefaultHeaders([
+        "Content-Type"    : "application/x-www-form-urlencoded",
+        "x-requested-with": hubspaceRequestedWith(),
+        Accept            : "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        Cookie            : pending.cookieHeader?.toString() ?: ""
+      ]),
+      body              : toQueryString([
+        otp  : codeInput,
+        login: "Sign In"
+      ]),
+      requestContentType: "application/x-www-form-urlencoded",
+      contentType       : "text/html",
+      textParser        : true,
+      followRedirects   : false,
+      timeout           : 20
+    ])
+
+    String location = firstHeader(otpResp.headers, "location")
+    String authCode = extractAuthCode(location)
+    if (!authCode) {
+      String html = otpResp.text ?: ""
+      if ((otpResp.status as Integer) == 200 && html.contains("kc-otp-login-form")) {
+        String nextAction = extractFormAction(html, "kc-otp-login-form")
+        Map updatedCookies = parseCookieMap(otpResp.headers, (pending.cookieJar instanceof Map) ? pending.cookieJar : [:])
+        if (nextAction) {
+          pending.actionUrl = nextAction
+          pending.cookieJar = updatedCookies.jar
+          pending.cookieHeader = updatedCookies.cookieHeader
+          state.pendingOtp = pending
+        }
+        state.hsLastAuthError = "Invalid OTP verification code; please retry"
+        log.warn "[HubSpace] Invalid OTP verification code (app v${appVersion()})"
+        return
+      }
+      state.pendingOtp = null
+      app?.removeSetting("otpCode")
+      throw new IllegalStateException("OTP authentication failed (status ${otpResp.status})")
+    }
+
+    String verifier = pending.verifier?.toString()
+    exchangeCodeForSession(authCode, verifier)
+  } catch (Throwable t) {
+    state.hsLastAuthError = t?.message ?: "OTP verification failed"
+    log.error "[HubSpace] OTP verification failed (app v${appVersion()}): ${t?.message}"
+  }
+}
+
+private Boolean refreshHubspaceToken(Boolean force = false) {
+  if (!state.hsRefreshToken) {
+    return false
+  }
+  if (!force && hasHubspaceSession() && !isTokenNearExpiry()) {
+    return true
+  }
+  try {
+    loginWithRefreshToken(state.hsRefreshToken as String)
+    return hasHubspaceSession()
+  } catch (Throwable t) {
+    int status = extractHttpStatus(t)
+    state.hsLastAuthError = t?.message ?: "Token refresh failed"
+    log.warn "[HubSpace] Token refresh failed (status=${status}, app v${appVersion()}): ${t?.message}"
+    if (status == 400 || status == 401) {
+      // Refresh token revoked/expired; require re-login
+      clearHubspaceAuthState("Refresh token rejected (HTTP ${status}); please re-authenticate", true)
+    }
+    return false
+  }
+}
+
+private Boolean ensureHubspaceSession() {
+  if (hasHubspaceSession() && !isTokenNearExpiry()) {
+    return true
+  }
+  return refreshHubspaceToken(false)
+}
+
+void scheduledTokenRefresh() {
+  if (!state.hsRefreshToken) return
+  if (isTokenNearExpiry() || !hasHubspaceSession()) {
+    refreshHubspaceToken(true)
+  }
+}
+
+private void testHubspaceConnection() {
+  if (!ensureHubspaceSession()) {
+    log.warn "[HubSpace] Not connected or token refresh failed (app v${appVersion()})"
+    return
+  }
+  try {
+    List devices = hubspaceFetchDevices()
+    log.info "[HubSpace] Connection test successful (app v${appVersion()})! Found ${devices.size()} metadevices."
+  } catch (Throwable t) {
+    log.error "[HubSpace] Connection test failed (app v${appVersion()}): ${t?.message}"
+  }
+}
+
+private Map hubspaceCloudRequest(String method, String url, Map opts = [:], Boolean isRetry = false) {
+  if (!ensureHubspaceSession()) {
+    throw new IllegalStateException("HubSpace session unavailable")
+  }
+  Map reqParams = [
+    uri        : url,
+    headers    : hubspaceDefaultHeaders([
+      Authorization: "Bearer ${currentHubspaceBearer()}"
+    ]) + (opts.headers ?: [:]),
+    contentType: opts.contentType ?: "application/json",
+    timeout    : opts.timeout ?: 20
+  ]
+  if (opts.requestContentType) { reqParams.requestContentType = opts.requestContentType }
+  if (opts.body != null)       { reqParams.body = opts.body }
+
+  try {
+    return doHttp(method, reqParams)
+  } catch (Throwable t) {
+    int status = extractHttpStatus(t)
+    Boolean shouldRefreshRetry = !isRetry && (status == 401 || (status == 0 && isTokenNearExpiry()))
+    if (shouldRefreshRetry && refreshHubspaceToken(true)) {
+      return hubspaceCloudRequest(method, url, opts, true)
+    }
+    throw t
+  }
+}
+
+private List hubspaceFetchDevices() {
+  String url = dataUrl("/v1/accounts/${state.hsAccountId}/metadevices?expansions=state,capabilities,semantics")
+  Map resp = hubspaceCloudRequest("GET", url, [timeout: 20])
+  List rawList = []
+  if (resp.data instanceof List) {
+    rawList = resp.data
+  } else if (resp.text) {
+    try {
+      def parsed = new groovy.json.JsonSlurper().parseText(resp.text)
+      if (parsed instanceof List) { rawList = parsed }
+    } catch (ignored) {}
+  }
+  return rawList.collect { Map d ->
+    [
+      id          : d.id ?: d.deviceId ?: d.metadeviceId ?: d.device_id,
+      deviceId    : d.deviceId ?: d.device_id,
+      typeId      : d.typeId ?: d.type,
+      device_class: d.device_class ?: d?.description?.device?.deviceClass ?: d?.description?.deviceClass,
+      friendlyName: d.friendlyName ?: d.friendly_name ?: d?.description?.device?.friendlyName ?: d.default_name,
+      children    : d.children ?: [],
+      semantics   : d.semantics,
+      capabilities: d.capabilities,
+      description : d.description,
+      states      : d.state ?: d.states
+    ]
+  }
 }
 
 private discoverDevices() { refreshIndexAndDiscover() }
 
-private connectToNodeBridge() {
-  if (!settings.nodeBridgeUrl) {
-    log.warn "Bridge URL not configured"
+def pollAll(Boolean isRetry = false) {
+  if (!ensureHubspaceSession()) {
+    log.warn "Cannot poll devices - HubSpace not connected"
+    return
+  }
+  if (!getChildDevices()) return
+
+  Long inFlightAt = (state.pollInFlightAt ?: 0L) as Long
+  if (!isRetry && inFlightAt > 0L && (now() - inFlightAt) < 20000L) {
+    log.debug "Skipping pollAll - previous async poll still in flight"
     return
   }
 
-  Map loginData = [:]
-  if (settings.password && settings.username) {
-    loginData = [username: settings.username, password: settings.password]
-  } else if (state.refreshToken) {
-    loginData = [refreshToken: state.refreshToken]
-  } else {
-    log.warn "HubSpace credentials or refresh token required for bridge authentication (app v${appVersion()})"
-    return
-  }
-
-  try {
-    log.info "[NodeBridge] POST /login ${settings.nodeBridgeUrl} (app v${appVersion()})"
-    httpPost([
-      uri: "${settings.nodeBridgeUrl}/login",
-      headers: ["Content-Type": "application/json"],
-      contentType: 'application/json',
-      body: groovy.json.JsonOutput.toJson(loginData),
-      timeout: 15
-    ]) { resp ->
-      if (resp.status == 200) {
-        def responseData = resp.data
-        if (responseData?.otpRequired) {
-          state.otpSessionId = responseData.otpSessionId
-          state.nodeSessionId = null
-          log.info "[NodeBridge] OTP verification required (app v${appVersion()})"
-          return
-        }
-        applyLoginSuccess(responseData)
-      } else {
-        throw new Exception("[NodeBridge] Login failed (app v${appVersion()}) with status: ${resp.status}")
-      }
-    }
-  } catch (Exception e) {
-    log.error "[NodeBridge] Failed to connect (app v${appVersion()}): ${e.message}"
-    state.nodeSessionId = null
-  }
+  state.pollInFlightAt = now()
+  Map reqParams = [
+    uri        : dataUrl("/v1/accounts/${state.hsAccountId}/metadevices?expansions=state"),
+    headers    : hubspaceDefaultHeaders([
+      Authorization: "Bearer ${currentHubspaceBearer()}"
+    ]),
+    contentType: "application/json",
+    timeout    : 20
+  ]
+  asynchttpGet("pollAllCallback", reqParams, [isRetry: isRetry])
 }
 
-private submitOtpToNodeBridge() {
-  if (!settings.nodeBridgeUrl || !state.otpSessionId || !settings.otpCode) {
-    log.warn "OTP session or verification code missing (app v${appVersion()})"
-    return
-  }
+def pollAllCallback(resp, Map data) {
+  state.pollInFlightAt = null
+  Boolean isRetry = !!(data?.isRetry)
+  int status = 0
+  try { status = (resp?.status ?: 0) as int } catch (ignored) {}
 
-  try {
-    def payload = [otpSessionId: state.otpSessionId, otpCode: settings.otpCode.toString().trim()]
-    log.info "[NodeBridge] POST /login/otp ${settings.nodeBridgeUrl} (app v${appVersion()})"
-    httpPost([
-      uri: "${settings.nodeBridgeUrl}/login/otp",
-      headers: ["Content-Type": "application/json"],
-      contentType: 'application/json',
-      body: groovy.json.JsonOutput.toJson(payload),
-      timeout: 15
-    ]) { resp ->
-      if (resp.status == 200) {
-        applyLoginSuccess(resp.data)
-      } else {
-        throw new Exception("[NodeBridge] OTP login failed (app v${appVersion()}) with status: ${resp.status}")
-      }
-    }
-  } catch (Exception e) {
-    log.error "[NodeBridge] OTP verification failed (app v${appVersion()}): ${e.message}"
-  }
-}
-
-private void applyLoginSuccess(responseData) {
-  state.nodeSessionId = responseData?.sessionId
-  state.nodeBridgeAccountId = responseData?.accountId
-  if (responseData?.refreshToken) {
-    state.refreshToken = responseData.refreshToken
-    // Clear stored account password once refresh token is persisted (matches upstream v8.0.0)
-    app?.removeSetting("password")
-  }
-  state.otpSessionId = null
-  app?.removeSetting("otpCode")
-  log.info "[NodeBridge] Connected (app v${appVersion()}). session=${state.nodeSessionId} accountId=${state.nodeBridgeAccountId}"
-}
-
-private Boolean restoreBridgeSession() {
-  if (!settings.nodeBridgeUrl || !state.refreshToken) {
-    return false
-  }
-  try {
-    log.info "[NodeBridge] Attempting session restore via refresh token (app v${appVersion()})"
-    Boolean ok = false
-    httpPost([
-      uri: "${settings.nodeBridgeUrl}/login",
-      headers: ["Content-Type": "application/json"],
-      contentType: 'application/json',
-      body: groovy.json.JsonOutput.toJson([refreshToken: state.refreshToken]),
-      timeout: 15
-    ]) { resp ->
-      if (resp.status == 200 && resp.data?.sessionId) {
-        applyLoginSuccess(resp.data)
-        ok = true
-      }
-    }
-    return ok
-  } catch (Exception e) {
-    log.warn "[NodeBridge] Session restore failed (app v${appVersion()}): ${e.message}"
-    return false
-  }
-}
-
-private testNodeBridgeConnection() {
-  if (!state.nodeSessionId || !settings.nodeBridgeUrl) {
-    log.warn "Bridge not connected or URL not configured"
-    return
-  }
-  
-  try {
-    httpGet([
-      uri: "${settings.nodeBridgeUrl}/devices",
-      params: [session: state.nodeSessionId],
-      timeout: 10
-    ]) { resp ->
-      if (resp.status == 200) {
-        def deviceCount = resp.data?.size() ?: 0
-        log.info "Bridge connection successful (app v${appVersion()})! Found ${deviceCount} devices."
-      } else {
-        throw new Exception("Bridge test failed (app v${appVersion()}) with status: ${resp.status}")
-      }
-    }
-  } catch (Exception e) {
-    log.error "Bridge connection test failed (app v${appVersion()}): ${e.message}"
-    state.nodeSessionId = null
-  }
-}
-
-
-def healthCheck(force=false) {
-  if (!settings.nodeBridgeUrl) return
-  try {
-    httpGet([
-      uri: "${settings.nodeBridgeUrl}/health",
-      timeout: 10
-    ]) { resp ->
-      def ok = (resp.status == 200 && resp.data?.status == 'ok')
-      state.bridgeHealth = [
-        status: ok ? 'ok' : 'error',
-        uptime: resp.data?.uptime,
-        sessions: resp.data?.sessions,
-        version: resp.data?.version,
-        last: now(),
-        error: ok ? null : "status=${resp.status}"
-      ]
-      if (ok) {
-        log.debug "[NodeBridge] Health OK (app v${appVersion()}) uptime=${resp.data?.uptime}s sessions=${resp.data?.sessions}"
-      } else {
-        log.warn "[NodeBridge] Health check returned non-OK (app v${appVersion()}) status=${resp.status}"
-      }
-    }
-  } catch (Exception e) {
-    state.bridgeHealth = [status: 'error', last: now(), error: e.message]
-    if (force) {
-      log.error "[NodeBridge] Health check failed (app v${appVersion()}): ${e.message}"
-    } else {
-      log.warn "[NodeBridge] Health check failed (app v${appVersion()}): ${e.message}"
-    }
-  }
-}
-
-def pollAll() {
-  if (!state.nodeSessionId && !restoreBridgeSession()) {
-    log.warn "Cannot poll devices - no Node bridge session"
-    return
-  }
-  if (state.lastPolled == null) state.lastPolled = [:]
-  if (state.unavailableDevices == null) state.unavailableDevices = [:]
-  Long nowMs = now()
-  Integer defaultSec = ((settings.pollSeconds ?: 30) as int)
-  getChildDevices()?.each { cd ->
-    if (state.unavailableDevices?.containsKey(cd.deviceNetworkId)) {
-      log.debug "Skipping unavailable device ${cd.displayName} until next discovery"
+  if (status == 401 || (resp?.hasError() && status == 0 && isTokenNearExpiry())) {
+    if (!isRetry && refreshHubspaceToken(true)) {
+      pollAll(true)
       return
     }
-    Integer devSec = null
-    try {
-      def v = cd.getDataValue('devicePollSeconds')
-      if (v && v.isInteger()) { devSec = (v as Integer) }
-    } catch (ignored) {}
-    int interval = (devSec ?: defaultSec)
-    Long last = (state.lastPolled[cd.deviceNetworkId] ?: 0L) as Long
-    if (last == 0L || (nowMs - last) >= (interval * 1000L)) {
-      pollChild(cd)
-      state.lastPolled[cd.deviceNetworkId] = nowMs
+    log.warn "HubSpace async batch poll unauthorized (status=${status}, app v${appVersion()})"
+    return
+  }
+  if (resp?.hasError() || status < 200 || status >= 300) {
+    log.warn "HubSpace async batch poll failed (status=${status}, app v${appVersion()}): ${resp?.errorMessage}"
+    return
+  }
+
+  List rawList = []
+  try {
+    def parsed = resp?.json
+    if (parsed instanceof List) {
+      rawList = parsed
+    } else if (resp?.data) {
+      def slurped = new groovy.json.JsonSlurper().parseText(resp.data.toString())
+      if (slurped instanceof List) { rawList = slurped }
+    }
+  } catch (Throwable t) {
+    log.warn "HubSpace async batch poll JSON parse error (app v${appVersion()}): ${t?.message}"
+    return
+  }
+
+  Map<String, Map> stateById = [:]
+  rawList.each { item ->
+    if (!(item instanceof Map)) return
+    String id = (item.id ?: item.metadeviceId ?: item.deviceId ?: item.device_id)?.toString()
+    if (!id) return
+    def st = item.state != null ? item.state : item.states
+    if (st instanceof Map) {
+      stateById[id] = st
+    } else if (st instanceof List) {
+      stateById[id] = [values: st]
+    }
+  }
+
+  state.lastBatchPollAt = now()
+  if (state.unavailableDevices == null) state.unavailableDevices = [:]
+  getChildDevices()?.each { cd ->
+    String devId = getCachedDataValue(cd, "hsMetadeviceId") ?: (cd.deviceNetworkId - "hubspace-")
+    Map payload = stateById[devId]
+    if (payload) {
+      if (state.unavailableDevices?.containsKey(cd.deviceNetworkId)) {
+        state.unavailableDevices.remove(cd.deviceNetworkId)
+      }
+      updateFromState(cd, payload)
     }
   }
 }
 
 def pollChild(cd, Boolean isRetry=false) {
   if (!cd) return
+  if (!ensureHubspaceSession()) {
+    log.warn "Cannot poll device ${cd.displayName} - HubSpace not connected"
+    return
+  }
   String devId = cd.getDataValue("hsMetadeviceId") ?: (cd.deviceNetworkId - "hubspace-")
-  try {
-    httpGet([
-      uri: "${settings.nodeBridgeUrl}/state/${devId}",
-      params: [session: state.nodeSessionId],
-      timeout: 10
-    ]) { resp ->
-      if (state.unavailableDevices?.containsKey(cd.deviceNetworkId)) {
-        state.unavailableDevices.remove(cd.deviceNetworkId)
-      }
-      updateFromState(cd, resp.data)
-      try {
-        if (state.lastPolled == null) state.lastPolled = [:]
-        state.lastPolled[cd.deviceNetworkId] = now()
-      } catch (ignored) {}
-    }
-  } catch (Exception e) {
-    int status = extractHttpStatus(e)
-    if (status == 401 && !isRetry && restoreBridgeSession()) {
+  Map reqParams = [
+    uri        : dataUrl("/v1/accounts/${state.hsAccountId}/metadevices/${devId}/state"),
+    headers    : hubspaceDefaultHeaders([
+      Authorization: "Bearer ${currentHubspaceBearer()}"
+    ]),
+    contentType: "application/json",
+    timeout    : 15
+  ]
+  asynchttpGet("pollChildCallback", reqParams, [dni: cd.deviceNetworkId, devId: devId, isRetry: isRetry])
+}
+
+def pollChildCallback(resp, Map data) {
+  if (!data?.dni) return
+  def cd = getChildDevice(data.dni as String)
+  if (!cd) return
+
+  Boolean isRetry = !!(data?.isRetry)
+  int status = 0
+  try { status = (resp?.status ?: 0) as int } catch (ignored) {}
+
+  if (status == 401 || (resp?.hasError() && status == 0 && isTokenNearExpiry())) {
+    if (!isRetry && refreshHubspaceToken(true)) {
       pollChild(cd, true)
       return
     }
-    if (status == 403 || status == 404) {
-      log.warn "Device ${cd.displayName} returned HTTP ${status}; marking unavailable until next discovery"
-      if (state.unavailableDevices == null) state.unavailableDevices = [:]
-      state.unavailableDevices[cd.deviceNetworkId] = now()
-      cd.sendEvent(name: "presence", value: "not present")
-      cd.sendEvent(name: "healthStatus", value: "unavailable")
-      return
-    }
-    log.warn "Node bridge error polling device ${cd.displayName} (app v${appVersion()}): ${e.message}"
   }
+  if (status == 403 || status == 404) {
+    log.warn "Device ${cd.displayName} returned HTTP ${status}; marking unavailable until next discovery"
+    if (state.unavailableDevices == null) state.unavailableDevices = [:]
+    state.unavailableDevices[cd.deviceNetworkId] = now()
+    emitEvent(cd, name: "presence", value: "not present")
+    emitEvent(cd, name: "healthStatus", value: "unavailable")
+    return
+  }
+  if (resp?.hasError() || status < 200 || status >= 300) {
+    log.warn "HubSpace error polling device ${cd.displayName} (status=${status}, app v${appVersion()}): ${resp?.errorMessage}"
+    return
+  }
+
+  Map payload = [:]
+  try {
+    def parsed = resp?.json
+    if (parsed instanceof Map) {
+      payload = parsed
+    } else if (resp?.data) {
+      payload = parseJsonMap(null, resp.data.toString())
+    }
+  } catch (Throwable t) {
+    log.warn "HubSpace error parsing state for ${cd.displayName} (app v${appVersion()}): ${t?.message}"
+    return
+  }
+
+  if (state.unavailableDevices?.containsKey(cd.deviceNetworkId)) {
+    state.unavailableDevices.remove(cd.deviceNetworkId)
+  }
+  updateFromState(cd, payload)
+  try {
+    if (state.lastPolled == null) state.lastPolled = [:]
+    state.lastPolled[cd.deviceNetworkId] = now()
+  } catch (ignored) {}
 }
 
+// Doubly-guarded HTTP status extractor (avoids Hubitat 2.5.1.x HttpResponseException.statusCode NPE)
 private int extractHttpStatus(Throwable e) {
+  if (e == null) return 0
   try {
-    if (e?.hasProperty("statusCode") && e.statusCode != null) { return (e.statusCode as int) }
-    if (e?.hasProperty("response") && e.response?.status != null) { return (e.response.status as int) }
+    if (e.hasProperty("statusCode")) {
+      def sc = e.statusCode
+      if (sc != null) return (sc as int)
+    }
+  } catch (ignored) {}
+  try {
+    if (e.hasProperty("response")) {
+      def r = e.response
+      if (r?.status != null) return (r.status as int)
+    }
   } catch (ignored) {}
   return 0
 }
@@ -461,8 +1080,8 @@ def sendHsCommand(String devId, String cmd, Map args=[:]) {
 
 // Called by child driver commands (atomic multi-value batch)
 def sendHsCommands(String devId, List<Map> values, Boolean isRetry=false) {
-  if (!state.nodeSessionId && !restoreBridgeSession()) {
-    log.warn "Cannot send command to ${devId} - no Node bridge session"
+  if (!ensureHubspaceSession()) {
+    log.warn "Cannot send command to ${devId} - HubSpace not connected"
     return
   }
   def childDevice = getChildDevices()?.find {
@@ -470,30 +1089,25 @@ def sendHsCommands(String devId, List<Map> values, Boolean isRetry=false) {
   }
   String targetId = childDevice?.getDataValue("hsMetadeviceId") ?: devId
   try {
-    httpPost([
-      uri: "${settings.nodeBridgeUrl}/command/${targetId}",
-      params: [session: state.nodeSessionId],
-      headers: ["Content-Type": "application/json; charset=utf-8"],
-      contentType: 'application/json',
-      body: groovy.json.JsonOutput.toJson([values: values]),
-      timeout: 10
-    ]) { resp ->
-      if (resp.status != 200) {
-        log.warn "Node bridge command failed (app v${appVersion()}): ${values} -> ${resp.data}"
-      } else {
-        log.debug "Node bridge command successful (app v${appVersion()}): ${values}"
-        if (childDevice) {
-          runIn(2, "pollChildByDni", [data: [dni: childDevice.deviceNetworkId]])
-        }
+    String url = dataUrl("/v1/accounts/${state.hsAccountId}/metadevices/${targetId}/state")
+    String jsonBody = groovy.json.JsonOutput.toJson([metadeviceId: "${targetId}", values: values])
+    Map resp = hubspaceCloudRequest("PUT", url, [
+      headers           : ["Content-Type": "application/json; charset=utf-8"],
+      requestContentType: "application/json",
+      contentType       : "application/json",
+      body              : jsonBody,
+      timeout           : 15
+    ], isRetry)
+    if ((resp.status as Integer) >= 200 && (resp.status as Integer) < 300) {
+      log.debug "HubSpace command successful (app v${appVersion()}): ${values}"
+      if (childDevice) {
+        runIn(2, "pollChildByDni", [data: [dni: childDevice.deviceNetworkId]])
       }
+    } else {
+      log.warn "HubSpace command failed (app v${appVersion()}): status=${resp.status} ${values}"
     }
-  } catch (Exception e) {
-    int status = extractHttpStatus(e)
-    if (status == 401 && !isRetry && restoreBridgeSession()) {
-      sendHsCommands(devId, values, true)
-      return
-    }
-    log.error "Node bridge error sending command to device ${targetId} (app v${appVersion()}): ${e.message}"
+  } catch (Throwable e) {
+    log.error "HubSpace error sending command to device ${targetId} (app v${appVersion()}): ${e?.message}"
   }
 }
 
@@ -503,35 +1117,22 @@ def pollChildByDni(Map data) {
   if (cd) { pollChild(cd) }
 }
 
-
-
 void refreshIndexAndDiscover(Boolean isRetry=false) {
-  if (!state.nodeSessionId && !restoreBridgeSession()) {
-    log.warn "Cannot discover devices - no Node bridge session"
+  if (!ensureHubspaceSession()) {
+    log.warn "Cannot discover devices - HubSpace not connected"
     return
   }
   // Maintain a discovery cache similar to Kasa app's state.devices
   Map<String, Map> disc = state.devices ?: [:]
 
-  // Get all devices from Hubspace via Node bridge
+  // Get all devices directly from HubSpace cloud API
   List allDevices = []
   try {
-    log.info "[NodeBridge] GET /devices"
-    httpGet([
-      uri: "${settings.nodeBridgeUrl}/devices",
-      params: [session: state.nodeSessionId],
-      timeout: 15
-    ]) { resp ->
-      log.debug "[NodeBridge] devices status=${resp.status} count=${resp?.data?.size()}"
-      allDevices = (resp?.data as List) ?: []
-    }
+    log.info "[HubSpace] GET metadevices (app v${appVersion()})"
+    allDevices = hubspaceFetchDevices()
+    log.debug "[HubSpace] devices count=${allDevices.size()}"
   } catch (Throwable t) {
-    int status = extractHttpStatus(t)
-    if (status == 401 && !isRetry && restoreBridgeSession()) {
-      refreshIndexAndDiscover(true)
-      return
-    }
-    log.warn "Failed to retrieve devices from Hubspace API: ${t?.message}"
+    log.warn "Failed to retrieve devices from HubSpace API: ${t?.message}"
     return
   }
 
@@ -567,20 +1168,20 @@ void refreshIndexAndDiscover(Boolean isRetry=false) {
     }
 
     String dni = "hubspace-${id}"
+    RAW_DEVICE_CACHE.put(dni, d)
     disc[dni] = [
       dni: dni,
       id: id,
       type: type,
       name: name ?: dni,
       deviceId: deviceId,
-      children: children,
-      raw: d
+      children: children
     ]
 
     // Sync discovered metadata onto already-installed child devices
     def existing = getChildDevice(dni)
     if (existing) {
-      applyDeviceMetadata(existing, disc[dni])
+      applyDeviceMetadata(existing, disc[dni], d)
     }
   }
 
@@ -599,45 +1200,46 @@ void refreshIndexAndDiscover(Boolean isRetry=false) {
   state.devices = disc
 }
 
-private void applyDeviceMetadata(cd, Map rec) {
+private void applyDeviceMetadata(cd, Map rec, Map rawDevice = null) {
   if (!cd || !rec) return
   try {
-    if (rec.id) { cd.updateDataValue("hsMetadeviceId", rec.id as String) }
-    if (rec.type) { cd.updateDataValue("hsType", rec.type as String) }
+    setDataValueIfChanged(cd, "hsMetadeviceId", rec.id as String)
+    if (rec.type) { setDataValueIfChanged(cd, "hsType", rec.type as String) }
 
+    Map raw = rawDevice ?: (rec.dni ? RAW_DEVICE_CACHE.get(rec.dni as String) : null)
     List funcs = []
-    if (rec.raw?.description?.functions instanceof List) {
-      funcs = rec.raw.description.functions
-    } else if (rec.raw?.functions instanceof List) {
-      funcs = rec.raw.functions
+    if (raw?.description?.functions instanceof List) {
+      funcs = raw.description.functions
+    } else if (raw?.functions instanceof List) {
+      funcs = raw.functions
     }
     if (!funcs) return
 
     // Discover exact functionInstance for power, brightness, timer, blinds-open
     def powerFn = funcs.find { it?.functionClass == "power" }
     if (powerFn != null) {
-      cd.updateDataValue("powerInstance", powerFn.functionInstance ? (powerFn.functionInstance as String) : "")
+      setDataValueIfChanged(cd, "powerInstance", powerFn.functionInstance ? (powerFn.functionInstance as String) : "")
     }
 
     def primaryBrightFn = funcs.find { it?.functionClass == "brightness" && (!it?.functionInstance || it?.functionInstance == "primary") }
     def presetBrightFn = funcs.find { it?.functionClass == "brightness-presets" }
     if (primaryBrightFn != null) {
-      cd.updateDataValue("brightnessInstance", primaryBrightFn.functionInstance ? (primaryBrightFn.functionInstance as String) : "")
-      cd.updateDataValue("brightnessMode", "numeric")
+      setDataValueIfChanged(cd, "brightnessInstance", primaryBrightFn.functionInstance ? (primaryBrightFn.functionInstance as String) : "")
+      setDataValueIfChanged(cd, "brightnessMode", "numeric")
     } else if (presetBrightFn != null) {
-      cd.updateDataValue("brightnessMode", "presets")
+      setDataValueIfChanged(cd, "brightnessMode", "presets")
     }
 
     // Dual-channel RGB+WW detection (toggle/brightness with color + white instances)
     boolean hasColorChan = funcs.any { (it?.functionClass == "toggle" || it?.functionClass == "brightness") && it?.functionInstance == "color" }
     boolean hasWhiteChan = funcs.any { (it?.functionClass == "toggle" || it?.functionClass == "brightness") && it?.functionInstance == "white" }
     if (hasColorChan && hasWhiteChan) {
-      cd.updateDataValue("isDualChannel", "true")
+      setDataValueIfChanged(cd, "isDualChannel", "true")
     }
 
     // Color support
     if (funcs.any { it?.functionClass == "color-rgb" }) {
-      cd.updateDataValue("supportsColor", "true")
+      setDataValueIfChanged(cd, "supportsColor", "true")
     }
 
     // Night Light & Light Effects (strip -mcu suffix for display, keep raw mapping)
@@ -645,7 +1247,7 @@ private void applyDeviceMetadata(cd, Map rec) {
     List<String> colorModes = (colorModeFn?.values ?: []).collect { it?.name?.toString() }.findAll { it }
     boolean supportsNightLight = colorModes.contains("night-light")
     if (supportsNightLight) {
-      cd.updateDataValue("supportsNightLight", "true")
+      setDataValueIfChanged(cd, "supportsNightLight", "true")
     }
 
     Map<String, Map> rawEffects = [:]
@@ -668,21 +1270,21 @@ private void applyDeviceMetadata(cd, Map rec) {
       }
     }
     if (effectsMenu) {
-      cd.updateDataValue("lightEffectsRaw", groovy.json.JsonOutput.toJson(rawEffects))
-      cd.sendEvent(name: "lightEffects", value: groovy.json.JsonOutput.toJson(effectsMenu))
+      setDataValueIfChanged(cd, "lightEffectsRaw", groovy.json.JsonOutput.toJson(rawEffects))
+      emitEvent(cd, name: "lightEffects", value: groovy.json.JsonOutput.toJson(effectsMenu))
     }
 
     // Blinds open instance (e.g. blinds-open-1)
     def blindsFn = funcs.find { it?.functionClass == "blinds-open" }
     if (blindsFn != null) {
-      cd.updateDataValue("blindsOpenInstance", blindsFn.functionInstance ? (blindsFn.functionInstance as String) : "blinds-open-1")
+      setDataValueIfChanged(cd, "blindsOpenInstance", blindsFn.functionInstance ? (blindsFn.functionInstance as String) : "blinds-open-1")
     }
 
     // Timer functionClass/functionInstance (fan timer/fan-power vs auto-off-timer vs power-off-timer)
     def timerFn = funcs.find { it?.functionClass in ["timer", "auto-off-timer", "power-off-timer"] }
     if (timerFn != null) {
-      cd.updateDataValue("timerFunctionClass", timerFn.functionClass as String)
-      cd.updateDataValue("timerFunctionInstance", timerFn.functionInstance ? (timerFn.functionInstance as String) : "")
+      setDataValueIfChanged(cd, "timerFunctionClass", timerFn.functionClass as String)
+      setDataValueIfChanged(cd, "timerFunctionInstance", timerFn.functionInstance ? (timerFn.functionInstance as String) : "")
     }
   } catch (Throwable t) {
     log.debug "applyDeviceMetadata warning for ${cd?.displayName}: ${t?.message}"
@@ -719,7 +1321,7 @@ private String resolveDeviceName(Map d, String id) {
   )?.toString()
 }
 
-// ===== Kasa-style Add Devices Flow (adapted for HubSpace bridge) =====
+// ===== Kasa-style Add Devices Flow (adapted for HubSpace Cloud) =====
 def addDevicesPage() {
   log.debug "addDevicesPage: begin"
   // Always refresh discovery cache on entry
@@ -979,8 +1581,76 @@ def listDevices() {
   }
 }
 
+// Pure in-memory deduplication for Hubitat events (zero DB reads/writes on unchanged steady-state polls)
+private void emitEvent(Map evt, cd) {
+  if (!cd || !evt?.name || evt.value == null) return
+  String dni = cd.deviceNetworkId?.toString()
+  String attr = evt.name.toString()
+  String valStr = evt.value.toString()
+
+  if (dni) {
+    ConcurrentHashMap<String, String> devCache = LAST_EMITTED.computeIfAbsent(dni) { new ConcurrentHashMap<String, String>() }
+    String prev = devCache.get(attr)
+    if (prev != null && prev == valStr) {
+      return
+    }
+    if (prev == null) {
+      // Cold cache (first poll after hub reboot/save): skip undeclared attributes & seed once
+      Boolean declared = true
+      try { declared = cd.hasAttribute(attr) } catch (ignored) {}
+      if (!declared) {
+        devCache.put(attr, valStr)
+        return
+      }
+      def cur = null
+      try { cur = cd.currentValue(attr) } catch (ignored) {}
+      devCache.put(attr, valStr)
+      if (cur != null && cur.toString() == valStr) {
+        return
+      }
+    } else {
+      devCache.put(attr, valStr)
+    }
+  }
+  try {
+    cd.sendEvent(evt)
+  } catch (Throwable t) {
+    log.warn "emitEvent failed on ${cd.displayName} ${attr}=${valStr}: ${t?.message}"
+  }
+}
+
+private String getCachedDataValue(cd, String key) {
+  if (!cd || !key) return null
+  String dni = cd.deviceNetworkId?.toString()
+  if (dni) {
+    ConcurrentHashMap<String, String> meta = DEVICE_META_CACHE.computeIfAbsent(dni) { new ConcurrentHashMap<String, String>() }
+    if (meta.containsKey(key)) {
+      String cached = meta.get(key)
+      return cached == "__NULL__" ? null : cached
+    }
+    String val = null
+    try { val = cd.getDataValue(key) } catch (ignored) {}
+    meta.put(key, val != null ? val : "__NULL__")
+    return val
+  }
+  try { return cd.getDataValue(key) } catch (ignored) { return null }
+}
+
+// Only write device data values when they actually changed
+private void setDataValueIfChanged(cd, String key, String val) {
+  if (!cd || !key) return
+  String cur = getCachedDataValue(cd, key)
+  if (cur == val) return
+  cd.updateDataValue(key, val)
+  String dni = cd.deviceNetworkId?.toString()
+  if (dni) {
+    ConcurrentHashMap<String, String> meta = DEVICE_META_CACHE.computeIfAbsent(dni) { new ConcurrentHashMap<String, String>() }
+    meta.put(key, val != null ? val : "__NULL__")
+  }
+}
+
 private updateFromState(cd, Map deviceData) {
-  // Normalize various response shapes from the bridge
+  // Normalize various response shapes from HubSpace cloud API
   if (!deviceData) return
 
   // Common shapes observed: { states: [...] }, { values: [...] }, or flat map of fc->value
@@ -1034,12 +1704,16 @@ private processStateValue(cd, String functionClass, String functionInstance, val
       // Already handled at caller; ignore to avoid log noise
       break
     case "power":
+      String expectedPowerInst = getCachedDataValue(cd, "powerInstance")
+      if (expectedPowerInst && functionInstance && functionInstance != expectedPowerInst) {
+        break
+      }
       def onoff = (value == "on") ? "on" : "off"
-      cd.sendEvent(name: "switch", value: onoff)
+      emitEvent(cd, name: "switch", value: onoff)
       try {
-        def hsType = (cd.getDataValue('hsType') ?: '').toLowerCase()
+        def hsType = (getCachedDataValue(cd, 'hsType') ?: '').toLowerCase()
         if (hsType == 'valve' || hsType == 'water-timer') {
-          cd.sendEvent(name: 'valve', value: (onoff == 'on') ? 'open' : 'closed')
+          emitEvent(cd, name: 'valve', value: (onoff == 'on') ? 'open' : 'closed')
         }
       } catch (ignored) {}
       break
@@ -1047,20 +1721,20 @@ private processStateValue(cd, String functionClass, String functionInstance, val
       Integer bVal = toIntSafe(value)
       if (bVal != null) {
         if (functionInstance == "color") {
-          cd.sendEvent(name: "colorBrightness", value: bVal)
+          emitEvent(cd, name: "colorBrightness", value: bVal)
         } else if (functionInstance == "white") {
-          cd.sendEvent(name: "whiteBrightness", value: bVal)
+          emitEvent(cd, name: "whiteBrightness", value: bVal)
         } else {
-          cd.sendEvent(name: "level", value: bVal)
+          emitEvent(cd, name: "level", value: bVal)
         }
       }
       break
     case "brightness-presets":
       String preset = value?.toString()?.toLowerCase()
       if (preset) {
-        cd.sendEvent(name: "brightnessPreset", value: preset)
+        emitEvent(cd, name: "brightnessPreset", value: preset)
         Integer pct = (preset == "low") ? 33 : ((preset == "medium") ? 66 : ((preset == "high") ? 100 : null))
-        if (pct != null) { cd.sendEvent(name: "level", value: pct) }
+        if (pct != null) { emitEvent(cd, name: "level", value: pct) }
       }
       break
     case "color-temperature":
@@ -1073,32 +1747,32 @@ private processStateValue(cd, String functionClass, String functionInstance, val
           def m = (s =~ /(\d{3,5})/)
           ct = m ? (m[0][1] as int) : null
         }
-        if (ct != null) { cd.sendEvent(name: "colorTemperature", value: ct) }
+        if (ct != null) { emitEvent(cd, name: "colorTemperature", value: ct) }
       } catch (ignored) { /* ignore malformed CT */ }
       break
     case "color-mode":
       // Map HubSpace color modes to Hubitat colorMode values
       String cm = value?.toString()
       if (cm) {
-        cd.sendEvent(name: "hubspaceColorMode", value: cm)
+        emitEvent(cd, name: "hubspaceColorMode", value: cm)
         if (cm == "night-light") {
-          cd.sendEvent(name: "colorMode", value: "EFFECTS")
-          cd.sendEvent(name: "effectName", value: "Night Light Mode")
+          emitEvent(cd, name: "colorMode", value: "EFFECTS")
+          emitEvent(cd, name: "effectName", value: "Night Light Mode")
         } else if (cm == "color") {
-          cd.sendEvent(name: "colorMode", value: "RGB")
+          emitEvent(cd, name: "colorMode", value: "RGB")
         } else if (cm == "white") {
-          cd.sendEvent(name: "colorMode", value: "CT")
+          emitEvent(cd, name: "colorMode", value: "CT")
         } else if (cm == "sequence") {
-          cd.sendEvent(name: "colorMode", value: "EFFECTS")
+          emitEvent(cd, name: "colorMode", value: "EFFECTS")
         } else {
-          cd.sendEvent(name: "colorMode", value: cm)
+          emitEvent(cd, name: "colorMode", value: cm)
         }
       }
       break
     case "color-sequence":
       String rawSeq = value?.toString()
       if (rawSeq && rawSeq != "custom") {
-        cd.sendEvent(name: "effectName", value: prettyEffectName(rawSeq))
+        emitEvent(cd, name: "effectName", value: prettyEffectName(rawSeq))
       }
       break
     case "color-rgb":
@@ -1109,29 +1783,29 @@ private processStateValue(cd, String functionClass, String functionInstance, val
         Integer b = toIntSafe(rgb?.b)
         if (r != null && g != null && b != null) {
           def hsv = rgbToHSV(r, g, b)
-          cd.sendEvent(name: "hue", value: hsv.h)
-          cd.sendEvent(name: "saturation", value: hsv.s)
+          emitEvent(cd, name: "hue", value: hsv.h)
+          emitEvent(cd, name: "saturation", value: hsv.s)
         }
       }
-      try { cd.updateDataValue('supportsColor', 'true') } catch (ignored) {}
+      try { setDataValueIfChanged(cd, 'supportsColor', 'true') } catch (ignored) {}
       break
     case "toggle":
       String tVal = value?.toString()?.toLowerCase()
       if (functionInstance == "color") {
-        cd.sendEvent(name: "colorChannelSwitch", value: (tVal == "on" || tVal == "enabled") ? "on" : "off")
+        emitEvent(cd, name: "colorChannelSwitch", value: (tVal == "on" || tVal == "enabled") ? "on" : "off")
       } else if (functionInstance == "white") {
-        cd.sendEvent(name: "whiteChannelSwitch", value: (tVal == "on" || tVal == "enabled") ? "on" : "off")
+        emitEvent(cd, name: "whiteChannelSwitch", value: (tVal == "on" || tVal == "enabled") ? "on" : "off")
       } else if (functionInstance == "comfort-breeze") {
-        cd.sendEvent(name: "comfortBreeze", value: (tVal == "on" || tVal == "enabled") ? "on" : "off")
+        emitEvent(cd, name: "comfortBreeze", value: (tVal == "on" || tVal == "enabled") ? "on" : "off")
       }
       break
     case "fan-speed":
       if (functionInstance == "ac-fan-speed") {
-        cd.sendEvent(name: "thermostatFanMode", value: value as String)
+        emitEvent(cd, name: "thermostatFanMode", value: value as String)
       } else if (functionInstance == "dehumidifier-fan-speed") {
         String dv = value?.toString()
         String mapped = (dv == "fan-speed-2-050") ? "low" : ((dv == "fan-speed-2-100") ? "high" : dv)
-        cd.sendEvent(name: "fanSpeed", value: mapped)
+        emitEvent(cd, name: "fanSpeed", value: mapped)
       } else {
         // value pattern: fan-speed-<maxLevels>-<percent>
         String v = (value as String)
@@ -1146,7 +1820,7 @@ private processStateValue(cd, String functionClass, String functionInstance, val
         } catch (ignored) {}
 
         if (maxLevels != null) {
-          try { cd.updateDataValue('fanMaxLevels', String.valueOf(maxLevels)) } catch (ignored) {}
+          try { setDataValueIfChanged(cd, 'fanMaxLevels', String.valueOf(maxLevels)) } catch (ignored) {}
         }
 
         // Map percent to Hubitat FanControl speed names
@@ -1165,136 +1839,136 @@ private processStateValue(cd, String functionClass, String functionInstance, val
           else if (percent <= 66) speedName = 'medium'
           else                    speedName = 'high'
         }
-        if (speedName) { cd.sendEvent(name: "speed", value: speedName) }
+        if (speedName) { emitEvent(cd, name: "speed", value: speedName) }
       }
       break
     case "fan-direction":
-      cd.sendEvent(name: "direction", value: value as String)
+      emitEvent(cd, name: "direction", value: value as String)
       break
     case "fan-reverse":
       // Some fans report/use 'fan-reverse' instead of 'fan-direction'
-      cd.sendEvent(name: "direction", value: (value as String))
+      emitEvent(cd, name: "direction", value: (value as String))
       break
     case "lock":
-      cd.sendEvent(name: "lock", value: value == "locked" ? "locked" : "unlocked")
+      emitEvent(cd, name: "lock", value: value == "locked" ? "locked" : "unlocked")
       break
     case "motion-detection":
-      cd.sendEvent(name: "motion", value: value == "motion-detected" ? "active" : "inactive")
+      emitEvent(cd, name: "motion", value: value == "motion-detected" ? "active" : "inactive")
       break
     case "humidity-threshold-met":
-      cd.sendEvent(name: "humidity", value: value == "above-threshold" ? "active" : "inactive")
+      emitEvent(cd, name: "humidity", value: value == "above-threshold" ? "active" : "inactive")
       break
     case "auto-off-timer":
     case "timer":
     case "power-off-timer":
       Integer tMin = toIntSafe(value)
-      if (tMin != null) { cd.sendEvent(name: "autoOffTimer", value: tMin) }
+      if (tMin != null) { emitEvent(cd, name: "autoOffTimer", value: tMin) }
       break
     case "humidity":
       if (functionInstance == "current") {
         Integer hum = toIntSafe(value)
-        if (hum != null) { cd.sendEvent(name: "humidity", value: hum, unit: "%") }
+        if (hum != null) { emitEvent(cd, name: "humidity", value: hum, unit: "%") }
       } else if (functionInstance == "target" || functionInstance == "auto-target") {
         Integer th = toIntSafe(value)
-        if (th != null) { cd.sendEvent(name: "targetHumidity", value: th, unit: "%") }
+        if (th != null) { emitEvent(cd, name: "targetHumidity", value: th, unit: "%") }
       } else if (functionInstance == "wellness-target") {
-        cd.sendEvent(name: "wellnessTarget", value: value?.toString())
+        emitEvent(cd, name: "wellnessTarget", value: value?.toString())
       } else if (functionInstance == "plant-care-target") {
-        cd.sendEvent(name: "plantCareTarget", value: value?.toString())
+        emitEvent(cd, name: "plantCareTarget", value: value?.toString())
       }
       break
     case "pump":
-      cd.sendEvent(name: "pump", value: value?.toString())
+      emitEvent(cd, name: "pump", value: value?.toString())
       break
     case "atomization-level":
-      cd.sendEvent(name: "mistLevel", value: value?.toString())
+      emitEvent(cd, name: "mistLevel", value: value?.toString())
       break
     case "dark-mode":
-      cd.sendEvent(name: "darkMode", value: value?.toString())
+      emitEvent(cd, name: "darkMode", value: value?.toString())
       break
     case "drying-mode":
-      cd.sendEvent(name: "dryingMode", value: value?.toString())
+      emitEvent(cd, name: "dryingMode", value: value?.toString())
       break
     case "continuous-fan":
-      cd.sendEvent(name: "continuousFan", value: value?.toString())
+      emitEvent(cd, name: "continuousFan", value: value?.toString())
       break
     case "indication":
       if (functionInstance == "filter-drying-mode") {
-        cd.sendEvent(name: "filterDryingMode", value: value?.toString())
+        emitEvent(cd, name: "filterDryingMode", value: value?.toString())
       }
       break
     case "blinds-open":
       Integer pos = toIntSafe(value)
       if (pos != null) {
         int clamped = Math.max(0, Math.min(100, pos))
-        cd.sendEvent(name: "position", value: clamped, unit: "%")
+        emitEvent(cd, name: "position", value: clamped, unit: "%")
         String shade = (clamped == 0) ? "closed" : ((clamped == 100) ? "open" : "partially open")
-        cd.sendEvent(name: "windowShade", value: shade)
+        emitEvent(cd, name: "windowShade", value: shade)
       }
       break
     case "timer-duration":
       // Water timer duration setting
       Integer dur = toIntSafe(value)
-      if (dur != null) { cd.sendEvent(name: "duration", value: dur) }
+      if (dur != null) { emitEvent(cd, name: "duration", value: dur) }
       break
     case "motion-action":
-      cd.sendEvent(name: "motionAction", value: value as String)
+      emitEvent(cd, name: "motionAction", value: value as String)
       break
     case "sensitivity":
-      cd.sendEvent(name: "sensitivity", value: value as String)
+      emitEvent(cd, name: "sensitivity", value: value as String)
       break
     case "alarm-status":
       // Raise both custom and standard Alarm capability events
-      cd.sendEvent(name: "alarmStatus", value: value as String)
-      cd.sendEvent(name: "alarm", value: value as String)
+      emitEvent(cd, name: "alarmStatus", value: value as String)
+      emitEvent(cd, name: "alarm", value: value as String)
       break
     case "temperature":
       Float tempVal = toFloatSafe(value)
       if (tempVal != null) {
         if (functionInstance == "current-temp") {
-          cd.sendEvent(name: "temperature", value: tempVal)
+          emitEvent(cd, name: "temperature", value: tempVal)
         } else if (functionInstance == "cooling-target") {
-          cd.sendEvent(name: "coolingSetpoint", value: tempVal)
+          emitEvent(cd, name: "coolingSetpoint", value: tempVal)
         } else if (functionInstance == "heating-target") {
-          cd.sendEvent(name: "heatingSetpoint", value: tempVal)
+          emitEvent(cd, name: "heatingSetpoint", value: tempVal)
         }
       }
       break
     case "mode":
       if (functionInstance == "dehumidifier-mode") {
-        cd.sendEvent(name: "dehumidifierMode", value: value as String)
+        emitEvent(cd, name: "dehumidifierMode", value: value as String)
       } else if (functionInstance == "humidifier-mode") {
-        cd.sendEvent(name: "humidifierMode", value: value as String)
+        emitEvent(cd, name: "humidifierMode", value: value as String)
       } else {
-        cd.sendEvent(name: "thermostatMode", value: value as String)
+        emitEvent(cd, name: "thermostatMode", value: value as String)
       }
       break
     case "sleep":
-      cd.sendEvent(name: "sleepMode", value: value as String)
+      emitEvent(cd, name: "sleepMode", value: value as String)
       break
     case "available":
-      cd.sendEvent(name: "presence", value: value ? "present" : "not present")
+      emitEvent(cd, name: "presence", value: value ? "present" : "not present")
       break
     case "visible":
-      cd.sendEvent(name: "visible", value: value as String)
+      emitEvent(cd, name: "visible", value: value as String)
       break
     case "direct":
-      cd.sendEvent(name: "direct", value: value as String)
+      emitEvent(cd, name: "direct", value: value as String)
       break
     case "wifi-ssid":
-      cd.sendEvent(name: "ssid", value: value as String)
+      emitEvent(cd, name: "ssid", value: value as String)
       break
     case "wifi-rssi":
-      try { cd.sendEvent(name: "rssi", value: (value as int)) } catch (ignored) { cd.sendEvent(name: "rssi", value: value as String) }
+      try { emitEvent(cd, name: "rssi", value: (value as int)) } catch (ignored) { emitEvent(cd, name: "rssi", value: value as String) }
       break
     case "wifi-steady-state":
-      cd.sendEvent(name: "wifiState", value: value as String)
+      emitEvent(cd, name: "wifiState", value: value as String)
       break
     case "wifi-setup-state":
-      cd.sendEvent(name: "wifiSetupState", value: value as String)
+      emitEvent(cd, name: "wifiSetupState", value: value as String)
       break
     case "wifi-mac-address":
-      cd.sendEvent(name: "wifiMac", value: value as String)
+      emitEvent(cd, name: "wifiMac", value: value as String)
       break
     case "geo-coordinates":
       def lat = null; def lon = null
@@ -1304,15 +1978,15 @@ private processStateValue(cd, String functionClass, String functionInstance, val
         lon = (gc?.longitude as BigDecimal)
       } catch (ignored) {}
       if (lat != null && lon != null) {
-        cd.sendEvent(name: "latitude", value: lat)
-        cd.sendEvent(name: "longitude", value: lon)
-        cd.sendEvent(name: "location", value: "${lat},${lon}")
+        emitEvent(cd, name: "latitude", value: lat)
+        emitEvent(cd, name: "longitude", value: lon)
+        emitEvent(cd, name: "location", value: "${lat},${lon}")
       } else {
-        cd.sendEvent(name: "location", value: value?.toString())
+        emitEvent(cd, name: "location", value: value?.toString())
       }
       break
     case "scheduler-flags":
-      cd.sendEvent(name: "schedulerFlags", value: value as String)
+      emitEvent(cd, name: "schedulerFlags", value: value as String)
       break
     case "error":
       // Diagnostic error sensors used by Portable AC, Dehumidifier, Humidifier (alerting / normal)
@@ -1331,31 +2005,33 @@ private processStateValue(cd, String functionClass, String functionInstance, val
         "tank-cleaning-needed": "tankCleaningNeeded"
       ]
       String attrName = errAttrMap[errInst] ?: errInst.replace('-', '_')
-      cd.sendEvent(name: attrName, value: errVal)
+      emitEvent(cd, name: attrName, value: errVal)
       if (errVal == 'alerting' || errVal == 'true') {
-        cd.sendEvent(name: 'healthStatus', value: 'error')
+        emitEvent(cd, name: 'healthStatus', value: 'error')
       }
       break
     case "error-flag":
       // Emit a per-instance boolean flag and an aggregate status
       def inst = (functionInstance ?: 'error')?.toString().replace('-', '_')
-      cd.sendEvent(name: inst, value: (value?.toString()))
+      emitEvent(cd, name: inst, value: (value?.toString()))
       // Optional: if any error flag is true, set healthStatus = error
       if (value == true || value?.toString() == 'true') {
-        cd.sendEvent(name: 'healthStatus', value: 'error')
+        emitEvent(cd, name: 'healthStatus', value: 'error')
       }
       break
     case "battery-level":
       Integer bat = toIntSafe(value)
-      if (bat != null) { cd.sendEvent(name: "battery", value: bat, unit: "%") }
+      if (bat != null) { emitEvent(cd, name: "battery", value: bat, unit: "%") }
       break
     // Handle switches and power outlets
     case "switch":
-      cd.sendEvent(name: "switch", value: value ? "on" : "off")
+      emitEvent(cd, name: "switch", value: value ? "on" : "off")
       break
     // Add more cases for other device types and attributes as needed
     default:
-      log.debug "Unhandled state: ${functionClass}/${functionInstance} - ${value}"
+      if (settings.debugLogging) {
+        log.debug "Unhandled state: ${functionClass}/${functionInstance} - ${value}"
+      }
       break
   }
 }

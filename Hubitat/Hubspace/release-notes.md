@@ -1,5 +1,55 @@
 # Release Notes
 
+## Version 0.4.4 (2026-12-06)
+
+### ⚡ State Size & Log-Spam Elimination
+
+- **Strip Raw Payloads from `state.devices`**: Moved full HubSpace metadevice JSON (`raw` capabilities/semantics/framebuffers) out of persisted `state.devices` into an in-memory `RAW_DEVICE_CACHE`, shrinking `state` by ~99% on large accounts (29+ devices) and stopping Hubitat DB serialization overhead on every poll
+- **Gate Unhandled-State Debug Logs**: Added an `Enable debug logging` preference (default `false`) so `Unhandled state:` framebuffer dumps no longer flood Hubitat's log DB on every poll
+- **Skip Undeclared Attributes**: `emitEvent` checks `cd.hasAttribute(attr)` on cold cache so undeclared attributes never trigger unnecessary DB writes
+
+---
+
+## Version 0.4.3 (2026-12-06)
+
+### ⚡ In-Memory Event & Metadata Cache
+
+- **RAM-Backed Event Deduplication (`LAST_EMITTED`)**: Replaced per-poll `cd.currentValue()` DB lookups with a `@Field static final ConcurrentHashMap` cache, eliminating DB reads and repeated `sendEvent` writes for both declared and undeclared attributes on steady-state polls
+- **Metadata Cache (`DEVICE_META_CACHE`)**: Cached `hsMetadeviceId` and device data lookups in memory to eliminate repeated `getDataValue()` calls during batch polling
+
+---
+
+## Version 0.4.2 (2026-12-06)
+
+### ⚡ Hub Load & Event Deduplication Fix
+
+- **Event Deduplication (`emitEvent`)**: Only calls `cd.sendEvent(...)` when the attribute's value actually changed (compared against `cd.currentValue(name)`), dropping steady-state batch polls from 100+ event writes to 0 and eliminating `LimitExceededException: generates excessive hub load`
+- **Metadata Deduplication (`setDataValueIfChanged`)**: Only calls `cd.updateDataValue(...)` when the stored value changed, eliminating `applyDeviceMetadata` load bursts on discovery/init
+- **Token Refresh Buffer**: Tuned `hubspaceRefreshBufferMs` from 60s to 10s to match HubSpace's ~120s access token TTL (cutting token refresh calls in half)
+
+---
+
+## Version 0.4.1 (2026-12-06)
+
+### ⚡ Performance & Hub Load Fix
+
+- **Single-Request Async Batch Polling**: Replaced per-device synchronous `httpGet` polling loops with a single non-blocking `asynchttpGet` call to `/metadevices?expansions=state` that updates all installed child devices in one shot, eliminating Hubitat's `generates excessive hub load` warnings
+- **Async Single-Device Refresh**: Switched post-command `pollChild` refreshes to `asynchttpGet` with in-flight overlap protection and proper cron scheduling for poll intervals >= 60s
+
+---
+
+## Version 0.4.0 (2026-12-06)
+
+### 🚀 Direct Hubitat Cloud Integration (No Bridge Required)
+
+- **Native Hubitat OAuth & Token Refresh**: `HubspaceDeviceManager` now authenticates directly with `accounts.hubspaceconnect.com` using PKCE S256, supports two-step OTP verification (`kc-otp-login-form`), persists and rotates `refreshToken` automatically (with a 15-minute proactive refresh schedule + on-demand `401` retry), and clears the stored password after login
+- **Optional Manual Refresh-Token Bootstrap**: Added an optional "Paste Refresh Token" input on the setup page as a fallback if Keycloak login HTML ever changes
+- **Direct Afero Cloud API Calls**: Discovery, polling, and device commands now talk directly to `api2.afero.net` (`/v1/users/me`) and `semantics2.afero.net` (`/v1/accounts/{id}/metadevices...`) without needing `bridge-node`
+- **Seamless Upgrade from v0.3.0**: Existing `state.refreshToken` values are migrated automatically and legacy bridge settings (`nodeBridgeUrl`, `healthSeconds`) are cleaned up
+- **Hubitat Sandbox & 2.5.1.x Hardening**: Properly reads `StringReader` HTML responses (`textParser: true`), avoids manual `accept-encoding: gzip` overrides, sets `singleThreaded: true` and `menu: "Integrations"`, and guards `HttpResponseException.statusCode` against null-response NPEs
+
+---
+
 ## Version 0.3.0 (2026-12-05)
 
 ### ✨ New Device Drivers

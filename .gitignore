@@ -9,3 +9,6 @@ tmp/scripts
 
 # APM dependencies
 apm_modules/
+hubs.json
+.env
+.agents/skills/_scripts/__pycache__/
