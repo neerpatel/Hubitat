@@ -1,5 +1,15 @@
 # Release Notes
 
+## Version 0.4.2 (2026-12-06)
+
+### ⚡ Hub Load & Event Deduplication Fix
+
+- **Event Deduplication (`emitEvent`)**: Only calls `cd.sendEvent(...)` when the attribute's value actually changed (compared against `cd.currentValue(name)`), dropping steady-state batch polls from 100+ event writes to 0 and eliminating `LimitExceededException: generates excessive hub load`
+- **Metadata Deduplication (`setDataValueIfChanged`)**: Only calls `cd.updateDataValue(...)` when the stored value changed, eliminating `applyDeviceMetadata` load bursts on discovery/init
+- **Token Refresh Buffer**: Tuned `hubspaceRefreshBufferMs` from 60s to 10s to match HubSpace's ~120s access token TTL (cutting token refresh calls in half)
+
+---
+
 ## Version 0.4.1 (2026-12-06)
 
 ### ⚡ Performance & Hub Load Fix

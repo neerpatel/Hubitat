@@ -28,7 +28,7 @@
  */
 
 // Version helper (Kasa-style): include in logs and diagnostics
-String appVersion() { return "0.4.1" }
+String appVersion() { return "0.4.2" }
 
 
 definition(
@@ -67,7 +67,7 @@ private String hubspaceClientId()      { return "hubspace_android" }
 private String hubspaceRedirectUri()   { return "hubspace-app://loginredirect" }
 private String hubspaceRequestedWith() { return "io.afero.partner.hubspace" }
 private String hubspaceUserAgent()     { return "Mozilla/5.0 (Linux; Android 15; Hubitat Groovy Build/test; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/138.0.7204.63 Mobile Safari/537.36" }
-private Long hubspaceRefreshBufferMs() { return 60000L }
+private Long hubspaceRefreshBufferMs() { return 10000L }
 private Long hubspaceOtpTtlMs()        { return 5L * 60L * 1000L }
 
 private Map hubspaceDefaultHeaders(Map extra = [:]) {
@@ -931,9 +931,8 @@ def pollAllCallback(resp, Map data) {
     }
   }
 
-  if (state.lastPolled == null) state.lastPolled = [:]
+  state.lastBatchPollAt = now()
   if (state.unavailableDevices == null) state.unavailableDevices = [:]
-  Long nowMs = now()
   getChildDevices()?.each { cd ->
     String devId = cd.getDataValue("hsMetadeviceId") ?: (cd.deviceNetworkId - "hubspace-")
     Map payload = stateById[devId]
@@ -942,7 +941,6 @@ def pollAllCallback(resp, Map data) {
         state.unavailableDevices.remove(cd.deviceNetworkId)
       }
       updateFromState(cd, payload)
-      state.lastPolled[cd.deviceNetworkId] = nowMs
     }
   }
 }
@@ -984,8 +982,8 @@ def pollChildCallback(resp, Map data) {
     log.warn "Device ${cd.displayName} returned HTTP ${status}; marking unavailable until next discovery"
     if (state.unavailableDevices == null) state.unavailableDevices = [:]
     state.unavailableDevices[cd.deviceNetworkId] = now()
-    cd.sendEvent(name: "presence", value: "not present")
-    cd.sendEvent(name: "healthStatus", value: "unavailable")
+    emitEvent(cd, name: "presence", value: "not present")
+    emitEvent(cd, name: "healthStatus", value: "unavailable")
     return
   }
   if (resp?.hasError() || status < 200 || status >= 300) {
@@ -1189,8 +1187,8 @@ void refreshIndexAndDiscover(Boolean isRetry=false) {
 private void applyDeviceMetadata(cd, Map rec) {
   if (!cd || !rec) return
   try {
-    if (rec.id) { cd.updateDataValue("hsMetadeviceId", rec.id as String) }
-    if (rec.type) { cd.updateDataValue("hsType", rec.type as String) }
+    if (rec.id) { setDataValueIfChanged(cd, "hsMetadeviceId", rec.id as String) }
+    if (rec.type) { setDataValueIfChanged(cd, "hsType", rec.type as String) }
 
     List funcs = []
     if (rec.raw?.description?.functions instanceof List) {
@@ -1203,28 +1201,28 @@ private void applyDeviceMetadata(cd, Map rec) {
     // Discover exact functionInstance for power, brightness, timer, blinds-open
     def powerFn = funcs.find { it?.functionClass == "power" }
     if (powerFn != null) {
-      cd.updateDataValue("powerInstance", powerFn.functionInstance ? (powerFn.functionInstance as String) : "")
+      setDataValueIfChanged(cd, "powerInstance", powerFn.functionInstance ? (powerFn.functionInstance as String) : "")
     }
 
     def primaryBrightFn = funcs.find { it?.functionClass == "brightness" && (!it?.functionInstance || it?.functionInstance == "primary") }
     def presetBrightFn = funcs.find { it?.functionClass == "brightness-presets" }
     if (primaryBrightFn != null) {
-      cd.updateDataValue("brightnessInstance", primaryBrightFn.functionInstance ? (primaryBrightFn.functionInstance as String) : "")
-      cd.updateDataValue("brightnessMode", "numeric")
+      setDataValueIfChanged(cd, "brightnessInstance", primaryBrightFn.functionInstance ? (primaryBrightFn.functionInstance as String) : "")
+      setDataValueIfChanged(cd, "brightnessMode", "numeric")
     } else if (presetBrightFn != null) {
-      cd.updateDataValue("brightnessMode", "presets")
+      setDataValueIfChanged(cd, "brightnessMode", "presets")
     }
 
     // Dual-channel RGB+WW detection (toggle/brightness with color + white instances)
     boolean hasColorChan = funcs.any { (it?.functionClass == "toggle" || it?.functionClass == "brightness") && it?.functionInstance == "color" }
     boolean hasWhiteChan = funcs.any { (it?.functionClass == "toggle" || it?.functionClass == "brightness") && it?.functionInstance == "white" }
     if (hasColorChan && hasWhiteChan) {
-      cd.updateDataValue("isDualChannel", "true")
+      setDataValueIfChanged(cd, "isDualChannel", "true")
     }
 
     // Color support
     if (funcs.any { it?.functionClass == "color-rgb" }) {
-      cd.updateDataValue("supportsColor", "true")
+      setDataValueIfChanged(cd, "supportsColor", "true")
     }
 
     // Night Light & Light Effects (strip -mcu suffix for display, keep raw mapping)
@@ -1232,7 +1230,7 @@ private void applyDeviceMetadata(cd, Map rec) {
     List<String> colorModes = (colorModeFn?.values ?: []).collect { it?.name?.toString() }.findAll { it }
     boolean supportsNightLight = colorModes.contains("night-light")
     if (supportsNightLight) {
-      cd.updateDataValue("supportsNightLight", "true")
+      setDataValueIfChanged(cd, "supportsNightLight", "true")
     }
 
     Map<String, Map> rawEffects = [:]
@@ -1255,21 +1253,21 @@ private void applyDeviceMetadata(cd, Map rec) {
       }
     }
     if (effectsMenu) {
-      cd.updateDataValue("lightEffectsRaw", groovy.json.JsonOutput.toJson(rawEffects))
-      cd.sendEvent(name: "lightEffects", value: groovy.json.JsonOutput.toJson(effectsMenu))
+      setDataValueIfChanged(cd, "lightEffectsRaw", groovy.json.JsonOutput.toJson(rawEffects))
+      emitEvent(cd, name: "lightEffects", value: groovy.json.JsonOutput.toJson(effectsMenu))
     }
 
     // Blinds open instance (e.g. blinds-open-1)
     def blindsFn = funcs.find { it?.functionClass == "blinds-open" }
     if (blindsFn != null) {
-      cd.updateDataValue("blindsOpenInstance", blindsFn.functionInstance ? (blindsFn.functionInstance as String) : "blinds-open-1")
+      setDataValueIfChanged(cd, "blindsOpenInstance", blindsFn.functionInstance ? (blindsFn.functionInstance as String) : "blinds-open-1")
     }
 
     // Timer functionClass/functionInstance (fan timer/fan-power vs auto-off-timer vs power-off-timer)
     def timerFn = funcs.find { it?.functionClass in ["timer", "auto-off-timer", "power-off-timer"] }
     if (timerFn != null) {
-      cd.updateDataValue("timerFunctionClass", timerFn.functionClass as String)
-      cd.updateDataValue("timerFunctionInstance", timerFn.functionInstance ? (timerFn.functionInstance as String) : "")
+      setDataValueIfChanged(cd, "timerFunctionClass", timerFn.functionClass as String)
+      setDataValueIfChanged(cd, "timerFunctionInstance", timerFn.functionInstance ? (timerFn.functionInstance as String) : "")
     }
   } catch (Throwable t) {
     log.debug "applyDeviceMetadata warning for ${cd?.displayName}: ${t?.message}"
@@ -1566,6 +1564,27 @@ def listDevices() {
   }
 }
 
+// Only emit Hubitat events when the attribute value actually changed
+// (prevents LimitExceededException / hub load bursts during batch polling)
+private void emitEvent(Map evt, cd) {
+  if (!cd || !evt?.name || evt.value == null) return
+  def cur = null
+  try { cur = cd.currentValue(evt.name as String) } catch (ignored) {}
+  if (cur != null && cur.toString() == evt.value.toString()) {
+    return
+  }
+  cd.sendEvent(evt)
+}
+
+// Only write device data values when they actually changed
+private void setDataValueIfChanged(cd, String key, String val) {
+  if (!cd || !key) return
+  String cur = null
+  try { cur = cd.getDataValue(key) } catch (ignored) {}
+  if (cur == val) return
+  cd.updateDataValue(key, val)
+}
+
 private updateFromState(cd, Map deviceData) {
   // Normalize various response shapes from HubSpace cloud API
   if (!deviceData) return
@@ -1622,11 +1641,11 @@ private processStateValue(cd, String functionClass, String functionInstance, val
       break
     case "power":
       def onoff = (value == "on") ? "on" : "off"
-      cd.sendEvent(name: "switch", value: onoff)
+      emitEvent(cd, name: "switch", value: onoff)
       try {
         def hsType = (cd.getDataValue('hsType') ?: '').toLowerCase()
         if (hsType == 'valve' || hsType == 'water-timer') {
-          cd.sendEvent(name: 'valve', value: (onoff == 'on') ? 'open' : 'closed')
+          emitEvent(cd, name: 'valve', value: (onoff == 'on') ? 'open' : 'closed')
         }
       } catch (ignored) {}
       break
@@ -1634,20 +1653,20 @@ private processStateValue(cd, String functionClass, String functionInstance, val
       Integer bVal = toIntSafe(value)
       if (bVal != null) {
         if (functionInstance == "color") {
-          cd.sendEvent(name: "colorBrightness", value: bVal)
+          emitEvent(cd, name: "colorBrightness", value: bVal)
         } else if (functionInstance == "white") {
-          cd.sendEvent(name: "whiteBrightness", value: bVal)
+          emitEvent(cd, name: "whiteBrightness", value: bVal)
         } else {
-          cd.sendEvent(name: "level", value: bVal)
+          emitEvent(cd, name: "level", value: bVal)
         }
       }
       break
     case "brightness-presets":
       String preset = value?.toString()?.toLowerCase()
       if (preset) {
-        cd.sendEvent(name: "brightnessPreset", value: preset)
+        emitEvent(cd, name: "brightnessPreset", value: preset)
         Integer pct = (preset == "low") ? 33 : ((preset == "medium") ? 66 : ((preset == "high") ? 100 : null))
-        if (pct != null) { cd.sendEvent(name: "level", value: pct) }
+        if (pct != null) { emitEvent(cd, name: "level", value: pct) }
       }
       break
     case "color-temperature":
@@ -1660,32 +1679,32 @@ private processStateValue(cd, String functionClass, String functionInstance, val
           def m = (s =~ /(\d{3,5})/)
           ct = m ? (m[0][1] as int) : null
         }
-        if (ct != null) { cd.sendEvent(name: "colorTemperature", value: ct) }
+        if (ct != null) { emitEvent(cd, name: "colorTemperature", value: ct) }
       } catch (ignored) { /* ignore malformed CT */ }
       break
     case "color-mode":
       // Map HubSpace color modes to Hubitat colorMode values
       String cm = value?.toString()
       if (cm) {
-        cd.sendEvent(name: "hubspaceColorMode", value: cm)
+        emitEvent(cd, name: "hubspaceColorMode", value: cm)
         if (cm == "night-light") {
-          cd.sendEvent(name: "colorMode", value: "EFFECTS")
-          cd.sendEvent(name: "effectName", value: "Night Light Mode")
+          emitEvent(cd, name: "colorMode", value: "EFFECTS")
+          emitEvent(cd, name: "effectName", value: "Night Light Mode")
         } else if (cm == "color") {
-          cd.sendEvent(name: "colorMode", value: "RGB")
+          emitEvent(cd, name: "colorMode", value: "RGB")
         } else if (cm == "white") {
-          cd.sendEvent(name: "colorMode", value: "CT")
+          emitEvent(cd, name: "colorMode", value: "CT")
         } else if (cm == "sequence") {
-          cd.sendEvent(name: "colorMode", value: "EFFECTS")
+          emitEvent(cd, name: "colorMode", value: "EFFECTS")
         } else {
-          cd.sendEvent(name: "colorMode", value: cm)
+          emitEvent(cd, name: "colorMode", value: cm)
         }
       }
       break
     case "color-sequence":
       String rawSeq = value?.toString()
       if (rawSeq && rawSeq != "custom") {
-        cd.sendEvent(name: "effectName", value: prettyEffectName(rawSeq))
+        emitEvent(cd, name: "effectName", value: prettyEffectName(rawSeq))
       }
       break
     case "color-rgb":
@@ -1696,29 +1715,29 @@ private processStateValue(cd, String functionClass, String functionInstance, val
         Integer b = toIntSafe(rgb?.b)
         if (r != null && g != null && b != null) {
           def hsv = rgbToHSV(r, g, b)
-          cd.sendEvent(name: "hue", value: hsv.h)
-          cd.sendEvent(name: "saturation", value: hsv.s)
+          emitEvent(cd, name: "hue", value: hsv.h)
+          emitEvent(cd, name: "saturation", value: hsv.s)
         }
       }
-      try { cd.updateDataValue('supportsColor', 'true') } catch (ignored) {}
+      try { setDataValueIfChanged(cd, 'supportsColor', 'true') } catch (ignored) {}
       break
     case "toggle":
       String tVal = value?.toString()?.toLowerCase()
       if (functionInstance == "color") {
-        cd.sendEvent(name: "colorChannelSwitch", value: (tVal == "on" || tVal == "enabled") ? "on" : "off")
+        emitEvent(cd, name: "colorChannelSwitch", value: (tVal == "on" || tVal == "enabled") ? "on" : "off")
       } else if (functionInstance == "white") {
-        cd.sendEvent(name: "whiteChannelSwitch", value: (tVal == "on" || tVal == "enabled") ? "on" : "off")
+        emitEvent(cd, name: "whiteChannelSwitch", value: (tVal == "on" || tVal == "enabled") ? "on" : "off")
       } else if (functionInstance == "comfort-breeze") {
-        cd.sendEvent(name: "comfortBreeze", value: (tVal == "on" || tVal == "enabled") ? "on" : "off")
+        emitEvent(cd, name: "comfortBreeze", value: (tVal == "on" || tVal == "enabled") ? "on" : "off")
       }
       break
     case "fan-speed":
       if (functionInstance == "ac-fan-speed") {
-        cd.sendEvent(name: "thermostatFanMode", value: value as String)
+        emitEvent(cd, name: "thermostatFanMode", value: value as String)
       } else if (functionInstance == "dehumidifier-fan-speed") {
         String dv = value?.toString()
         String mapped = (dv == "fan-speed-2-050") ? "low" : ((dv == "fan-speed-2-100") ? "high" : dv)
-        cd.sendEvent(name: "fanSpeed", value: mapped)
+        emitEvent(cd, name: "fanSpeed", value: mapped)
       } else {
         // value pattern: fan-speed-<maxLevels>-<percent>
         String v = (value as String)
@@ -1733,7 +1752,7 @@ private processStateValue(cd, String functionClass, String functionInstance, val
         } catch (ignored) {}
 
         if (maxLevels != null) {
-          try { cd.updateDataValue('fanMaxLevels', String.valueOf(maxLevels)) } catch (ignored) {}
+          try { setDataValueIfChanged(cd, 'fanMaxLevels', String.valueOf(maxLevels)) } catch (ignored) {}
         }
 
         // Map percent to Hubitat FanControl speed names
@@ -1752,136 +1771,136 @@ private processStateValue(cd, String functionClass, String functionInstance, val
           else if (percent <= 66) speedName = 'medium'
           else                    speedName = 'high'
         }
-        if (speedName) { cd.sendEvent(name: "speed", value: speedName) }
+        if (speedName) { emitEvent(cd, name: "speed", value: speedName) }
       }
       break
     case "fan-direction":
-      cd.sendEvent(name: "direction", value: value as String)
+      emitEvent(cd, name: "direction", value: value as String)
       break
     case "fan-reverse":
       // Some fans report/use 'fan-reverse' instead of 'fan-direction'
-      cd.sendEvent(name: "direction", value: (value as String))
+      emitEvent(cd, name: "direction", value: (value as String))
       break
     case "lock":
-      cd.sendEvent(name: "lock", value: value == "locked" ? "locked" : "unlocked")
+      emitEvent(cd, name: "lock", value: value == "locked" ? "locked" : "unlocked")
       break
     case "motion-detection":
-      cd.sendEvent(name: "motion", value: value == "motion-detected" ? "active" : "inactive")
+      emitEvent(cd, name: "motion", value: value == "motion-detected" ? "active" : "inactive")
       break
     case "humidity-threshold-met":
-      cd.sendEvent(name: "humidity", value: value == "above-threshold" ? "active" : "inactive")
+      emitEvent(cd, name: "humidity", value: value == "above-threshold" ? "active" : "inactive")
       break
     case "auto-off-timer":
     case "timer":
     case "power-off-timer":
       Integer tMin = toIntSafe(value)
-      if (tMin != null) { cd.sendEvent(name: "autoOffTimer", value: tMin) }
+      if (tMin != null) { emitEvent(cd, name: "autoOffTimer", value: tMin) }
       break
     case "humidity":
       if (functionInstance == "current") {
         Integer hum = toIntSafe(value)
-        if (hum != null) { cd.sendEvent(name: "humidity", value: hum, unit: "%") }
+        if (hum != null) { emitEvent(cd, name: "humidity", value: hum, unit: "%") }
       } else if (functionInstance == "target" || functionInstance == "auto-target") {
         Integer th = toIntSafe(value)
-        if (th != null) { cd.sendEvent(name: "targetHumidity", value: th, unit: "%") }
+        if (th != null) { emitEvent(cd, name: "targetHumidity", value: th, unit: "%") }
       } else if (functionInstance == "wellness-target") {
-        cd.sendEvent(name: "wellnessTarget", value: value?.toString())
+        emitEvent(cd, name: "wellnessTarget", value: value?.toString())
       } else if (functionInstance == "plant-care-target") {
-        cd.sendEvent(name: "plantCareTarget", value: value?.toString())
+        emitEvent(cd, name: "plantCareTarget", value: value?.toString())
       }
       break
     case "pump":
-      cd.sendEvent(name: "pump", value: value?.toString())
+      emitEvent(cd, name: "pump", value: value?.toString())
       break
     case "atomization-level":
-      cd.sendEvent(name: "mistLevel", value: value?.toString())
+      emitEvent(cd, name: "mistLevel", value: value?.toString())
       break
     case "dark-mode":
-      cd.sendEvent(name: "darkMode", value: value?.toString())
+      emitEvent(cd, name: "darkMode", value: value?.toString())
       break
     case "drying-mode":
-      cd.sendEvent(name: "dryingMode", value: value?.toString())
+      emitEvent(cd, name: "dryingMode", value: value?.toString())
       break
     case "continuous-fan":
-      cd.sendEvent(name: "continuousFan", value: value?.toString())
+      emitEvent(cd, name: "continuousFan", value: value?.toString())
       break
     case "indication":
       if (functionInstance == "filter-drying-mode") {
-        cd.sendEvent(name: "filterDryingMode", value: value?.toString())
+        emitEvent(cd, name: "filterDryingMode", value: value?.toString())
       }
       break
     case "blinds-open":
       Integer pos = toIntSafe(value)
       if (pos != null) {
         int clamped = Math.max(0, Math.min(100, pos))
-        cd.sendEvent(name: "position", value: clamped, unit: "%")
+        emitEvent(cd, name: "position", value: clamped, unit: "%")
         String shade = (clamped == 0) ? "closed" : ((clamped == 100) ? "open" : "partially open")
-        cd.sendEvent(name: "windowShade", value: shade)
+        emitEvent(cd, name: "windowShade", value: shade)
       }
       break
     case "timer-duration":
       // Water timer duration setting
       Integer dur = toIntSafe(value)
-      if (dur != null) { cd.sendEvent(name: "duration", value: dur) }
+      if (dur != null) { emitEvent(cd, name: "duration", value: dur) }
       break
     case "motion-action":
-      cd.sendEvent(name: "motionAction", value: value as String)
+      emitEvent(cd, name: "motionAction", value: value as String)
       break
     case "sensitivity":
-      cd.sendEvent(name: "sensitivity", value: value as String)
+      emitEvent(cd, name: "sensitivity", value: value as String)
       break
     case "alarm-status":
       // Raise both custom and standard Alarm capability events
-      cd.sendEvent(name: "alarmStatus", value: value as String)
-      cd.sendEvent(name: "alarm", value: value as String)
+      emitEvent(cd, name: "alarmStatus", value: value as String)
+      emitEvent(cd, name: "alarm", value: value as String)
       break
     case "temperature":
       Float tempVal = toFloatSafe(value)
       if (tempVal != null) {
         if (functionInstance == "current-temp") {
-          cd.sendEvent(name: "temperature", value: tempVal)
+          emitEvent(cd, name: "temperature", value: tempVal)
         } else if (functionInstance == "cooling-target") {
-          cd.sendEvent(name: "coolingSetpoint", value: tempVal)
+          emitEvent(cd, name: "coolingSetpoint", value: tempVal)
         } else if (functionInstance == "heating-target") {
-          cd.sendEvent(name: "heatingSetpoint", value: tempVal)
+          emitEvent(cd, name: "heatingSetpoint", value: tempVal)
         }
       }
       break
     case "mode":
       if (functionInstance == "dehumidifier-mode") {
-        cd.sendEvent(name: "dehumidifierMode", value: value as String)
+        emitEvent(cd, name: "dehumidifierMode", value: value as String)
       } else if (functionInstance == "humidifier-mode") {
-        cd.sendEvent(name: "humidifierMode", value: value as String)
+        emitEvent(cd, name: "humidifierMode", value: value as String)
       } else {
-        cd.sendEvent(name: "thermostatMode", value: value as String)
+        emitEvent(cd, name: "thermostatMode", value: value as String)
       }
       break
     case "sleep":
-      cd.sendEvent(name: "sleepMode", value: value as String)
+      emitEvent(cd, name: "sleepMode", value: value as String)
       break
     case "available":
-      cd.sendEvent(name: "presence", value: value ? "present" : "not present")
+      emitEvent(cd, name: "presence", value: value ? "present" : "not present")
       break
     case "visible":
-      cd.sendEvent(name: "visible", value: value as String)
+      emitEvent(cd, name: "visible", value: value as String)
       break
     case "direct":
-      cd.sendEvent(name: "direct", value: value as String)
+      emitEvent(cd, name: "direct", value: value as String)
       break
     case "wifi-ssid":
-      cd.sendEvent(name: "ssid", value: value as String)
+      emitEvent(cd, name: "ssid", value: value as String)
       break
     case "wifi-rssi":
-      try { cd.sendEvent(name: "rssi", value: (value as int)) } catch (ignored) { cd.sendEvent(name: "rssi", value: value as String) }
+      try { emitEvent(cd, name: "rssi", value: (value as int)) } catch (ignored) { emitEvent(cd, name: "rssi", value: value as String) }
       break
     case "wifi-steady-state":
-      cd.sendEvent(name: "wifiState", value: value as String)
+      emitEvent(cd, name: "wifiState", value: value as String)
       break
     case "wifi-setup-state":
-      cd.sendEvent(name: "wifiSetupState", value: value as String)
+      emitEvent(cd, name: "wifiSetupState", value: value as String)
       break
     case "wifi-mac-address":
-      cd.sendEvent(name: "wifiMac", value: value as String)
+      emitEvent(cd, name: "wifiMac", value: value as String)
       break
     case "geo-coordinates":
       def lat = null; def lon = null
@@ -1891,15 +1910,15 @@ private processStateValue(cd, String functionClass, String functionInstance, val
         lon = (gc?.longitude as BigDecimal)
       } catch (ignored) {}
       if (lat != null && lon != null) {
-        cd.sendEvent(name: "latitude", value: lat)
-        cd.sendEvent(name: "longitude", value: lon)
-        cd.sendEvent(name: "location", value: "${lat},${lon}")
+        emitEvent(cd, name: "latitude", value: lat)
+        emitEvent(cd, name: "longitude", value: lon)
+        emitEvent(cd, name: "location", value: "${lat},${lon}")
       } else {
-        cd.sendEvent(name: "location", value: value?.toString())
+        emitEvent(cd, name: "location", value: value?.toString())
       }
       break
     case "scheduler-flags":
-      cd.sendEvent(name: "schedulerFlags", value: value as String)
+      emitEvent(cd, name: "schedulerFlags", value: value as String)
       break
     case "error":
       // Diagnostic error sensors used by Portable AC, Dehumidifier, Humidifier (alerting / normal)
@@ -1918,27 +1937,27 @@ private processStateValue(cd, String functionClass, String functionInstance, val
         "tank-cleaning-needed": "tankCleaningNeeded"
       ]
       String attrName = errAttrMap[errInst] ?: errInst.replace('-', '_')
-      cd.sendEvent(name: attrName, value: errVal)
+      emitEvent(cd, name: attrName, value: errVal)
       if (errVal == 'alerting' || errVal == 'true') {
-        cd.sendEvent(name: 'healthStatus', value: 'error')
+        emitEvent(cd, name: 'healthStatus', value: 'error')
       }
       break
     case "error-flag":
       // Emit a per-instance boolean flag and an aggregate status
       def inst = (functionInstance ?: 'error')?.toString().replace('-', '_')
-      cd.sendEvent(name: inst, value: (value?.toString()))
+      emitEvent(cd, name: inst, value: (value?.toString()))
       // Optional: if any error flag is true, set healthStatus = error
       if (value == true || value?.toString() == 'true') {
-        cd.sendEvent(name: 'healthStatus', value: 'error')
+        emitEvent(cd, name: 'healthStatus', value: 'error')
       }
       break
     case "battery-level":
       Integer bat = toIntSafe(value)
-      if (bat != null) { cd.sendEvent(name: "battery", value: bat, unit: "%") }
+      if (bat != null) { emitEvent(cd, name: "battery", value: bat, unit: "%") }
       break
     // Handle switches and power outlets
     case "switch":
-      cd.sendEvent(name: "switch", value: value ? "on" : "off")
+      emitEvent(cd, name: "switch", value: value ? "on" : "off")
       break
     // Add more cases for other device types and attributes as needed
     default:
