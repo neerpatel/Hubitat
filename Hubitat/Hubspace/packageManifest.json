@@ -3,9 +3,9 @@
   "author": "Neer Patel",
   "minimumHEVersion": "2.3.4",
   "dateReleased": "2026-12-06",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "licenseFile": "https://raw.githubusercontent.com/joelwetzel/Hubitat-Auto-Shades/master/LICENSE",
-  "releaseNotes": "Removed Node bridge requirement: HubSpace Device Manager now handles OAuth PKCE login, two-step OTP verification, automatic refresh-token rotation, and direct HubSpace cloud API calls natively on Hubitat.",
+  "releaseNotes": "Direct Hubitat cloud integration (no bridge required) with PKCE/OTP login, automatic refresh-token rotation, and single-request non-blocking async batch polling.",
   "communityLink": "https://community.hubitat.com/t/hubspace-integration/156320",
   "documentationLink": "https://github.com/neerpatel/Hubitat/blob/main/docs/Hubspace.md",
   "apps": [
@@ -17,7 +17,7 @@
       "required": true,
       "oauth": false,
       "primary": false,
-      "version": "0.4.0"
+      "version": "0.4.1"
     }
   ],
   "drivers": [

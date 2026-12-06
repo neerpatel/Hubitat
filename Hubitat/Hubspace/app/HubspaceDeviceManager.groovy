@@ -28,7 +28,7 @@
  */
 
 // Version helper (Kasa-style): include in logs and diagnostics
-String appVersion() { return "0.4.0" }
+String appVersion() { return "0.4.1" }
 
 
 definition(
@@ -407,8 +407,14 @@ def initialize() {
   discoverDevices()
   if (state.knownIds == null) state.knownIds = []
   if (state.lastPolled == null) state.lastPolled = [:]
+  state.pollInFlightAt = null
   int pollSec = Math.max(15, ((settings.pollSeconds ?: 30) as int))
-  schedule("*/${pollSec} * * * * ?", "pollAll")
+  if (pollSec < 60) {
+    schedule("*/${pollSec} * * * * ?", "pollAll")
+  } else {
+    int mins = Math.max(1, (int) Math.round(pollSec / 60.0))
+    schedule("0 */${mins} * * * ?", "pollAll")
+  }
   // Proactive token refresh safety schedule (runs every 15 minutes)
   runEvery15Minutes("scheduledTokenRefresh")
 }
@@ -854,29 +860,88 @@ private List hubspaceFetchDevices() {
 
 private discoverDevices() { refreshIndexAndDiscover() }
 
-def pollAll() {
+def pollAll(Boolean isRetry = false) {
   if (!ensureHubspaceSession()) {
     log.warn "Cannot poll devices - HubSpace not connected"
     return
   }
+  if (!getChildDevices()) return
+
+  Long inFlightAt = (state.pollInFlightAt ?: 0L) as Long
+  if (!isRetry && inFlightAt > 0L && (now() - inFlightAt) < 20000L) {
+    log.debug "Skipping pollAll - previous async poll still in flight"
+    return
+  }
+
+  state.pollInFlightAt = now()
+  Map reqParams = [
+    uri        : dataUrl("/v1/accounts/${state.hsAccountId}/metadevices?expansions=state"),
+    headers    : hubspaceDefaultHeaders([
+      Authorization: "Bearer ${currentHubspaceBearer()}"
+    ]),
+    contentType: "application/json",
+    timeout    : 20
+  ]
+  asynchttpGet("pollAllCallback", reqParams, [isRetry: isRetry])
+}
+
+def pollAllCallback(resp, Map data) {
+  state.pollInFlightAt = null
+  Boolean isRetry = !!(data?.isRetry)
+  int status = 0
+  try { status = (resp?.status ?: 0) as int } catch (ignored) {}
+
+  if (status == 401 || (resp?.hasError() && status == 0 && isTokenNearExpiry())) {
+    if (!isRetry && refreshHubspaceToken(true)) {
+      pollAll(true)
+      return
+    }
+    log.warn "HubSpace async batch poll unauthorized (status=${status}, app v${appVersion()})"
+    return
+  }
+  if (resp?.hasError() || status < 200 || status >= 300) {
+    log.warn "HubSpace async batch poll failed (status=${status}, app v${appVersion()}): ${resp?.errorMessage}"
+    return
+  }
+
+  List rawList = []
+  try {
+    def parsed = resp?.json
+    if (parsed instanceof List) {
+      rawList = parsed
+    } else if (resp?.data) {
+      def slurped = new groovy.json.JsonSlurper().parseText(resp.data.toString())
+      if (slurped instanceof List) { rawList = slurped }
+    }
+  } catch (Throwable t) {
+    log.warn "HubSpace async batch poll JSON parse error (app v${appVersion()}): ${t?.message}"
+    return
+  }
+
+  Map<String, Map> stateById = [:]
+  rawList.each { item ->
+    if (!(item instanceof Map)) return
+    String id = (item.id ?: item.metadeviceId ?: item.deviceId ?: item.device_id)?.toString()
+    if (!id) return
+    def st = item.state != null ? item.state : item.states
+    if (st instanceof Map) {
+      stateById[id] = st
+    } else if (st instanceof List) {
+      stateById[id] = [values: st]
+    }
+  }
+
   if (state.lastPolled == null) state.lastPolled = [:]
   if (state.unavailableDevices == null) state.unavailableDevices = [:]
   Long nowMs = now()
-  Integer defaultSec = ((settings.pollSeconds ?: 30) as int)
   getChildDevices()?.each { cd ->
-    if (state.unavailableDevices?.containsKey(cd.deviceNetworkId)) {
-      log.debug "Skipping unavailable device ${cd.displayName} until next discovery"
-      return
-    }
-    Integer devSec = null
-    try {
-      def v = cd.getDataValue("devicePollSeconds")
-      if (v && v.isInteger()) { devSec = (v as Integer) }
-    } catch (ignored) {}
-    int interval = (devSec ?: defaultSec)
-    Long last = (state.lastPolled[cd.deviceNetworkId] ?: 0L) as Long
-    if (last == 0L || (nowMs - last) >= (interval * 1000L)) {
-      pollChild(cd)
+    String devId = cd.getDataValue("hsMetadeviceId") ?: (cd.deviceNetworkId - "hubspace-")
+    Map payload = stateById[devId]
+    if (payload) {
+      if (state.unavailableDevices?.containsKey(cd.deviceNetworkId)) {
+        state.unavailableDevices.remove(cd.deviceNetworkId)
+      }
+      updateFromState(cd, payload)
       state.lastPolled[cd.deviceNetworkId] = nowMs
     }
   }
@@ -884,31 +949,71 @@ def pollAll() {
 
 def pollChild(cd, Boolean isRetry=false) {
   if (!cd) return
+  if (!ensureHubspaceSession()) {
+    log.warn "Cannot poll device ${cd.displayName} - HubSpace not connected"
+    return
+  }
   String devId = cd.getDataValue("hsMetadeviceId") ?: (cd.deviceNetworkId - "hubspace-")
-  try {
-    String url = dataUrl("/v1/accounts/${state.hsAccountId}/metadevices/${devId}/state")
-    Map resp = hubspaceCloudRequest("GET", url, [timeout: 15], isRetry)
-    if (state.unavailableDevices?.containsKey(cd.deviceNetworkId)) {
-      state.unavailableDevices.remove(cd.deviceNetworkId)
-    }
-    def payload = resp.data != null ? resp.data : parseJsonMap(null, resp.text)
-    updateFromState(cd, payload)
-    try {
-      if (state.lastPolled == null) state.lastPolled = [:]
-      state.lastPolled[cd.deviceNetworkId] = now()
-    } catch (ignored) {}
-  } catch (Throwable e) {
-    int status = extractHttpStatus(e)
-    if (status == 403 || status == 404) {
-      log.warn "Device ${cd.displayName} returned HTTP ${status}; marking unavailable until next discovery"
-      if (state.unavailableDevices == null) state.unavailableDevices = [:]
-      state.unavailableDevices[cd.deviceNetworkId] = now()
-      cd.sendEvent(name: "presence", value: "not present")
-      cd.sendEvent(name: "healthStatus", value: "unavailable")
+  Map reqParams = [
+    uri        : dataUrl("/v1/accounts/${state.hsAccountId}/metadevices/${devId}/state"),
+    headers    : hubspaceDefaultHeaders([
+      Authorization: "Bearer ${currentHubspaceBearer()}"
+    ]),
+    contentType: "application/json",
+    timeout    : 15
+  ]
+  asynchttpGet("pollChildCallback", reqParams, [dni: cd.deviceNetworkId, devId: devId, isRetry: isRetry])
+}
+
+def pollChildCallback(resp, Map data) {
+  if (!data?.dni) return
+  def cd = getChildDevice(data.dni as String)
+  if (!cd) return
+
+  Boolean isRetry = !!(data?.isRetry)
+  int status = 0
+  try { status = (resp?.status ?: 0) as int } catch (ignored) {}
+
+  if (status == 401 || (resp?.hasError() && status == 0 && isTokenNearExpiry())) {
+    if (!isRetry && refreshHubspaceToken(true)) {
+      pollChild(cd, true)
       return
     }
-    log.warn "HubSpace error polling device ${cd.displayName} (app v${appVersion()}): ${e?.message}"
   }
+  if (status == 403 || status == 404) {
+    log.warn "Device ${cd.displayName} returned HTTP ${status}; marking unavailable until next discovery"
+    if (state.unavailableDevices == null) state.unavailableDevices = [:]
+    state.unavailableDevices[cd.deviceNetworkId] = now()
+    cd.sendEvent(name: "presence", value: "not present")
+    cd.sendEvent(name: "healthStatus", value: "unavailable")
+    return
+  }
+  if (resp?.hasError() || status < 200 || status >= 300) {
+    log.warn "HubSpace error polling device ${cd.displayName} (status=${status}, app v${appVersion()}): ${resp?.errorMessage}"
+    return
+  }
+
+  Map payload = [:]
+  try {
+    def parsed = resp?.json
+    if (parsed instanceof Map) {
+      payload = parsed
+    } else if (resp?.data) {
+      payload = parseJsonMap(null, resp.data.toString())
+    }
+  } catch (Throwable t) {
+    log.warn "HubSpace error parsing state for ${cd.displayName} (app v${appVersion()}): ${t?.message}"
+    return
+  }
+
+  if (state.unavailableDevices?.containsKey(cd.deviceNetworkId)) {
+    state.unavailableDevices.remove(cd.deviceNetworkId)
+  }
+  updateFromState(cd, payload)
+  try {
+    if (state.lastPolled == null) state.lastPolled = [:]
+    state.lastPolled[cd.deviceNetworkId] = now()
+  } catch (ignored) {}
 }
 
 // Doubly-guarded HTTP status extractor (avoids Hubitat 2.5.1.x HttpResponseException.statusCode NPE)

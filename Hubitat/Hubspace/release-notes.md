@@ -1,5 +1,14 @@
 # Release Notes
 
+## Version 0.4.1 (2026-12-06)
+
+### ⚡ Performance & Hub Load Fix
+
+- **Single-Request Async Batch Polling**: Replaced per-device synchronous `httpGet` polling loops with a single non-blocking `asynchttpGet` call to `/metadevices?expansions=state` that updates all installed child devices in one shot, eliminating Hubitat's `generates excessive hub load` warnings
+- **Async Single-Device Refresh**: Switched post-command `pollChild` refreshes to `asynchttpGet` with in-flight overlap protection and proper cron scheduling for poll intervals >= 60s
+
+---
+
 ## Version 0.4.0 (2026-12-06)
 
 ### 🚀 Direct Hubitat Cloud Integration (No Bridge Required)
