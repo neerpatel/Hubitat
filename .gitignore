@@ -9,3 +9,5 @@ tmp/scripts
 
 # APM dependencies
 apm_modules/
+hubs.json
+.env
