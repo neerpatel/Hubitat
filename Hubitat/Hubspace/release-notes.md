@@ -1,5 +1,14 @@
 # Release Notes
 
+## Version 0.4.3 (2026-12-06)
+
+### ⚡ In-Memory Event & Metadata Cache
+
+- **RAM-Backed Event Deduplication (`LAST_EMITTED`)**: Replaced per-poll `cd.currentValue()` DB lookups with a `@Field static final ConcurrentHashMap` cache, eliminating DB reads and repeated `sendEvent` writes for both declared and undeclared attributes on steady-state polls
+- **Metadata Cache (`DEVICE_META_CACHE`)**: Cached `hsMetadeviceId` and device data lookups in memory to eliminate repeated `getDataValue()` calls during batch polling
+
+---
+
 ## Version 0.4.2 (2026-12-06)
 
 ### ⚡ Hub Load & Event Deduplication Fix

@@ -27,8 +27,14 @@
  *  ====================================================================
  */
 
+import groovy.transform.Field
+import java.util.concurrent.ConcurrentHashMap
+
+@Field static final ConcurrentHashMap<String, ConcurrentHashMap<String, String>> LAST_EMITTED = new ConcurrentHashMap<>()
+@Field static final ConcurrentHashMap<String, ConcurrentHashMap<String, String>> DEVICE_META_CACHE = new ConcurrentHashMap<>()
+
 // Version helper (Kasa-style): include in logs and diagnostics
-String appVersion() { return "0.4.2" }
+String appVersion() { return "0.4.3" }
 
 
 definition(
@@ -934,7 +940,7 @@ def pollAllCallback(resp, Map data) {
   state.lastBatchPollAt = now()
   if (state.unavailableDevices == null) state.unavailableDevices = [:]
   getChildDevices()?.each { cd ->
-    String devId = cd.getDataValue("hsMetadeviceId") ?: (cd.deviceNetworkId - "hubspace-")
+    String devId = getCachedDataValue(cd, "hsMetadeviceId") ?: (cd.deviceNetworkId - "hubspace-")
     Map payload = stateById[devId]
     if (payload) {
       if (state.unavailableDevices?.containsKey(cd.deviceNetworkId)) {
@@ -1564,25 +1570,62 @@ def listDevices() {
   }
 }
 
-// Only emit Hubitat events when the attribute value actually changed
-// (prevents LimitExceededException / hub load bursts during batch polling)
+// Pure in-memory deduplication for Hubitat events (zero DB reads/writes on unchanged steady-state polls)
 private void emitEvent(Map evt, cd) {
   if (!cd || !evt?.name || evt.value == null) return
-  def cur = null
-  try { cur = cd.currentValue(evt.name as String) } catch (ignored) {}
-  if (cur != null && cur.toString() == evt.value.toString()) {
-    return
+  String dni = cd.deviceNetworkId?.toString()
+  String attr = evt.name.toString()
+  String valStr = evt.value.toString()
+
+  if (dni) {
+    ConcurrentHashMap<String, String> devCache = LAST_EMITTED.computeIfAbsent(dni) { new ConcurrentHashMap<String, String>() }
+    String prev = devCache.get(attr)
+    if (prev != null && prev == valStr) {
+      return
+    }
+    if (prev == null) {
+      // Cold cache (first poll after hub reboot/save): seed from device once
+      def cur = null
+      try { cur = cd.currentValue(attr) } catch (ignored) {}
+      devCache.put(attr, valStr)
+      if (cur != null && cur.toString() == valStr) {
+        return
+      }
+    } else {
+      devCache.put(attr, valStr)
+    }
   }
   cd.sendEvent(evt)
+}
+
+private String getCachedDataValue(cd, String key) {
+  if (!cd || !key) return null
+  String dni = cd.deviceNetworkId?.toString()
+  if (dni) {
+    ConcurrentHashMap<String, String> meta = DEVICE_META_CACHE.computeIfAbsent(dni) { new ConcurrentHashMap<String, String>() }
+    if (meta.containsKey(key)) {
+      String cached = meta.get(key)
+      return cached == "__NULL__" ? null : cached
+    }
+    String val = null
+    try { val = cd.getDataValue(key) } catch (ignored) {}
+    meta.put(key, val != null ? val : "__NULL__")
+    return val
+  }
+  try { return cd.getDataValue(key) } catch (ignored) { return null }
 }
 
 // Only write device data values when they actually changed
 private void setDataValueIfChanged(cd, String key, String val) {
   if (!cd || !key) return
-  String cur = null
-  try { cur = cd.getDataValue(key) } catch (ignored) {}
+  String cur = getCachedDataValue(cd, key)
   if (cur == val) return
   cd.updateDataValue(key, val)
+  String dni = cd.deviceNetworkId?.toString()
+  if (dni) {
+    ConcurrentHashMap<String, String> meta = DEVICE_META_CACHE.computeIfAbsent(dni) { new ConcurrentHashMap<String, String>() }
+    meta.put(key, val != null ? val : "__NULL__")
+  }
 }
 
 private updateFromState(cd, Map deviceData) {
