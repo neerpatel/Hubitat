@@ -32,9 +32,10 @@ import java.util.concurrent.ConcurrentHashMap
 
 @Field static final ConcurrentHashMap<String, ConcurrentHashMap<String, String>> LAST_EMITTED = new ConcurrentHashMap<>()
 @Field static final ConcurrentHashMap<String, ConcurrentHashMap<String, String>> DEVICE_META_CACHE = new ConcurrentHashMap<>()
+@Field static final ConcurrentHashMap<String, Map> RAW_DEVICE_CACHE = new ConcurrentHashMap<>()
 
 // Version helper (Kasa-style): include in logs and diagnostics
-String appVersion() { return "0.4.3" }
+String appVersion() { return "0.4.4" }
 
 
 definition(
@@ -317,8 +318,9 @@ def mainPage() {
         input name: "connectHubspace", type: "button", title: "Connect to HubSpace"
       }
     }
-    section("Polling") {
+    section("Polling & Logging") {
       input "pollSeconds", "number", title: "Poll interval (sec)", defaultValue: 30, required: true
+      input "debugLogging", "bool", title: "Enable debug logging", defaultValue: false, required: false
     }
     section("Actions") {
       input name: "discoverNow", type: "button", title: "Discover Devices Now"
@@ -426,6 +428,14 @@ def initialize() {
 }
 
 private void migrateLegacyBridgeState() {
+  // Strip bulky raw payloads from state.devices (moved to in-memory RAW_DEVICE_CACHE in v0.4.4)
+  if (state.devices instanceof Map) {
+    state.devices.each { k, v ->
+      if (v instanceof Map && v.containsKey("raw")) {
+        v.remove("raw")
+      }
+    }
+  }
   // Carry forward any v0.3.0 refreshToken seamlessly on in-place upgrade
   if (!state.hsRefreshToken && state.refreshToken) {
     state.hsRefreshToken = state.refreshToken
@@ -1158,20 +1168,20 @@ void refreshIndexAndDiscover(Boolean isRetry=false) {
     }
 
     String dni = "hubspace-${id}"
+    RAW_DEVICE_CACHE.put(dni, d)
     disc[dni] = [
       dni: dni,
       id: id,
       type: type,
       name: name ?: dni,
       deviceId: deviceId,
-      children: children,
-      raw: d
+      children: children
     ]
 
     // Sync discovered metadata onto already-installed child devices
     def existing = getChildDevice(dni)
     if (existing) {
-      applyDeviceMetadata(existing, disc[dni])
+      applyDeviceMetadata(existing, disc[dni], d)
     }
   }
 
@@ -1190,17 +1200,18 @@ void refreshIndexAndDiscover(Boolean isRetry=false) {
   state.devices = disc
 }
 
-private void applyDeviceMetadata(cd, Map rec) {
+private void applyDeviceMetadata(cd, Map rec, Map rawDevice = null) {
   if (!cd || !rec) return
   try {
-    if (rec.id) { setDataValueIfChanged(cd, "hsMetadeviceId", rec.id as String) }
+    setDataValueIfChanged(cd, "hsMetadeviceId", rec.id as String)
     if (rec.type) { setDataValueIfChanged(cd, "hsType", rec.type as String) }
 
+    Map raw = rawDevice ?: (rec.dni ? RAW_DEVICE_CACHE.get(rec.dni as String) : null)
     List funcs = []
-    if (rec.raw?.description?.functions instanceof List) {
-      funcs = rec.raw.description.functions
-    } else if (rec.raw?.functions instanceof List) {
-      funcs = rec.raw.functions
+    if (raw?.description?.functions instanceof List) {
+      funcs = raw.description.functions
+    } else if (raw?.functions instanceof List) {
+      funcs = raw.functions
     }
     if (!funcs) return
 
@@ -1584,7 +1595,13 @@ private void emitEvent(Map evt, cd) {
       return
     }
     if (prev == null) {
-      // Cold cache (first poll after hub reboot/save): seed from device once
+      // Cold cache (first poll after hub reboot/save): skip undeclared attributes & seed once
+      Boolean declared = true
+      try { declared = cd.hasAttribute(attr) } catch (ignored) {}
+      if (!declared) {
+        devCache.put(attr, valStr)
+        return
+      }
       def cur = null
       try { cur = cd.currentValue(attr) } catch (ignored) {}
       devCache.put(attr, valStr)
@@ -2004,7 +2021,9 @@ private processStateValue(cd, String functionClass, String functionInstance, val
       break
     // Add more cases for other device types and attributes as needed
     default:
-      log.debug "Unhandled state: ${functionClass}/${functionInstance} - ${value}"
+      if (settings.debugLogging) {
+        log.debug "Unhandled state: ${functionClass}/${functionInstance} - ${value}"
+      }
       break
   }
 }

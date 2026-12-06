@@ -1,5 +1,15 @@
 # Release Notes
 
+## Version 0.4.4 (2026-12-06)
+
+### ⚡ State Size & Log-Spam Elimination
+
+- **Strip Raw Payloads from `state.devices`**: Moved full HubSpace metadevice JSON (`raw` capabilities/semantics/framebuffers) out of persisted `state.devices` into an in-memory `RAW_DEVICE_CACHE`, shrinking `state` by ~99% on large accounts (29+ devices) and stopping Hubitat DB serialization overhead on every poll
+- **Gate Unhandled-State Debug Logs**: Added an `Enable debug logging` preference (default `false`) so `Unhandled state:` framebuffer dumps no longer flood Hubitat's log DB on every poll
+- **Skip Undeclared Attributes**: `emitEvent` checks `cd.hasAttribute(attr)` on cold cache so undeclared attributes never trigger unnecessary DB writes
+
+---
+
 ## Version 0.4.3 (2026-12-06)
 
 ### ⚡ In-Memory Event & Metadata Cache

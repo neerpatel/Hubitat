@@ -3,7 +3,7 @@
   "author": "Neer Patel",
   "minimumHEVersion": "2.3.4",
   "dateReleased": "2026-12-06",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "licenseFile": "https://raw.githubusercontent.com/joelwetzel/Hubitat-Auto-Shades/master/LICENSE",
   "releaseNotes": "Direct Hubitat cloud integration (no bridge required) with PKCE/OTP login, automatic refresh-token rotation, and single-request non-blocking async batch polling.",
   "communityLink": "https://community.hubitat.com/t/hubspace-integration/156320",
@@ -17,7 +17,7 @@
       "required": true,
       "oauth": false,
       "primary": false,
-      "version": "0.4.3"
+      "version": "0.4.4"
     }
   ],
   "drivers": [
