@@ -2,10 +2,10 @@
   "packageName": "HubSpace Device Manager",
   "author": "Neer Patel",
   "minimumHEVersion": "2.3.4",
-  "dateReleased": "2026-07-06",
-  "version": "0.2.6",
+  "dateReleased": "2026-12-05",
+  "version": "0.3.0",
   "licenseFile": "https://raw.githubusercontent.com/joelwetzel/Hubitat-Auto-Shades/master/LICENSE",
-  "releaseNotes": "Updated HubSpace discovery to use the current bridge payload and classify devices from semantics/capabilities.",
+  "releaseNotes": "Added Dehumidifier, Humidifier, and Blinds drivers; added OTP/refresh-token auth, unavailable-device backoff, dynamic functionInstance routing, Night Light Mode, -mcu effect cleanup, preset brightness, dual-channel light controls, Portable AC power switch, and Fan auto-off timer.",
   "communityLink": "https://community.hubitat.com/t/hubspace-integration/156320",
   "documentationLink": "https://github.com/neerpatel/Hubitat/blob/main/docs/Hubspace.md",
   "apps": [
@@ -17,10 +17,26 @@
       "required": true,
       "oauth": false,
       "primary": false,
-      "version": "0.2.6"
+      "version": "0.3.0"
     }
   ],
   "drivers": [
+    {
+      "id": "7f4c8b12-9a3e-4d51-8c24-1b6e9a04f211",
+      "name": "HubSpace Blinds",
+      "namespace": "neerpatel/hubspace",
+      "location": "https://raw.githubusercontent.com/neerpatel/Hubitat/refs/heads/main/Hubitat/Hubspace/drivers/Blinds.groovy",
+      "required": false,
+      "version": "0.1.0"
+    },
+    {
+      "id": "3c91a4e5-6b28-4f70-9e13-8d4a7c52e904",
+      "name": "HubSpace Dehumidifier",
+      "namespace": "neerpatel/hubspace",
+      "location": "https://raw.githubusercontent.com/neerpatel/Hubitat/refs/heads/main/Hubitat/Hubspace/drivers/Dehumidifier.groovy",
+      "required": false,
+      "version": "0.1.0"
+    },
     {
       "id": "4e090ceb-521b-4e70-8514-856b4b304f45",
       "name": "HubSpace Exhaust Fan",
@@ -35,7 +51,15 @@
       "namespace": "neerpatel/hubspace",
       "location": "https://raw.githubusercontent.com/neerpatel/Hubitat/refs/heads/main/Hubitat/Hubspace/drivers/Fan.groovy",
       "required": false,
-      "version": "0.2.1"
+      "version": "0.2.2"
+    },
+    {
+      "id": "9a2e6d41-5c83-4b19-a742-6f0c3e81b527",
+      "name": "HubSpace Humidifier",
+      "namespace": "neerpatel/hubspace",
+      "location": "https://raw.githubusercontent.com/neerpatel/Hubitat/refs/heads/main/Hubitat/Hubspace/drivers/Humidifier.groovy",
+      "required": false,
+      "version": "0.1.0"
     },
     {
       "id": "448dc154-8dd9-4864-8eda-8e2b09434ba5",
@@ -43,7 +67,7 @@
       "namespace": "neerpatel/hubspace",
       "location": "https://raw.githubusercontent.com/neerpatel/Hubitat/refs/heads/main/Hubitat/Hubspace/drivers/Light.groovy",
       "required": false,
-      "version": "0.1.2"
+      "version": "0.2.0"
     },
     {
       "id": "d4857bd9-c4bd-4bab-9f80-20b30b3cc241",
@@ -59,7 +83,7 @@
       "namespace": "neerpatel/hubspace",
       "location": "https://raw.githubusercontent.com/neerpatel/Hubitat/refs/heads/main/Hubitat/Hubspace/drivers/PortableAC.groovy",
       "required": false,
-      "version": "0.1.1"
+      "version": "0.2.0"
     },
     {
       "id": "a027816a-abfc-4b09-9998-55a40a5a069a",

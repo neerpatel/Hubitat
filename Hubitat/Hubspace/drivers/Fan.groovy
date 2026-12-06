@@ -13,7 +13,7 @@
  * ====================================================================
  */
 
-String deviceVer() { return "0.2.1" }
+String deviceVer() { return "0.2.2" }
 
 metadata {
   definition(name: "HubSpace Fan", namespace: "neerpatel/hubspace", author: "Neer Patel", version: deviceVer(), importUrl: "https://raw.githubusercontent.com/neerpatel/Hubitat/refs/heads/main/Hubitat/Hubspace/drivers/Fan.groovy") {
@@ -27,8 +27,11 @@ metadata {
     command "setDirection", ["string"] // forward, reverse
     command "forward"
     command "reverse"
+    command "setAutoOffTimer", [[name: "minutes", type: "NUMBER"]]
 
     attribute "direction", "string"
+    attribute "autoOffTimer", "number"
+    attribute "comfortBreeze", "string"
 
     // Network/health telemetry surfaced by the app
     attribute "ssid", "string"
@@ -63,16 +66,22 @@ def refresh() {
   parent.pollChild(device)
 }
 
+private String resolvedPowerInstance() {
+  String stored = device.getDataValue("powerInstance")
+  if (stored == null) return "fan-power"
+  return stored ? stored : null
+}
+
 def on() {
   log.info "Turning on ${device.displayName} (drv v${deviceVer()})"
   sendEvent(name: "switch", value: "on")
-  parent.sendHsCommand(id(), "power", [instance: "fan-power", value: "on"])
+  parent.sendHsCommand(id(), "power", [instance: resolvedPowerInstance(), value: "on"])
 }
 
 def off() {
   log.info "Turning off ${device.displayName} (drv v${deviceVer()})"
   sendEvent(name: "switch", value: "off")
-  parent.sendHsCommand(id(), "power", [instance: "fan-power", value: "off"])
+  parent.sendHsCommand(id(), "power", [instance: resolvedPowerInstance(), value: "off"])
 }
 
 def setSpeed(speed) {
@@ -162,6 +171,16 @@ def setDirection(direction) {
 
 def forward() { setDirection("forward") }
 def reverse() { setDirection("reverse") }
+
+def setAutoOffTimer(minutes) {
+  int mins = Math.max(0, Math.min(1440, (minutes as int)))
+  String fc = device.getDataValue("timerFunctionClass") ?: "timer"
+  String fiStored = device.getDataValue("timerFunctionInstance")
+  String fi = (fiStored == null) ? "fan-power" : (fiStored ? fiStored : null)
+  log.info "Setting auto-off timer to ${mins} min for ${device.displayName} (drv v${deviceVer()})"
+  sendEvent(name: "autoOffTimer", value: mins)
+  parent.sendHsCommand(id(), fc, [instance: fi, value: mins])
+}
 
 private id() {
   device.deviceNetworkId - "hubspace-"

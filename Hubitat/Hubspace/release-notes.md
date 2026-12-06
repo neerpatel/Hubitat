@@ -1,5 +1,28 @@
 # Release Notes
 
+## Version 0.3.0 (2026-12-05)
+
+### ✨ New Device Drivers
+
+- **HubSpace Dehumidifier (`0.1.0`)**: Power, current/target humidity (35–85%, step 5), mode (`comfort`, `dryer`, `continuous`, `set`), fan speed, pump toggle, auto-off timer, and diagnostic error alerts
+- **HubSpace Humidifier (`0.1.0`)**: Power, current/target humidity (30–80%, step 5), mode (`auto`, `manual`, `plant-care`, `sleep`, `wellness`), mist level, wellness/plant-care targets, dark mode, drying mode, auto-off timer, and diagnostic error alerts
+- **HubSpace Blinds (`0.1.0`)**: `WindowShade` driver (`open`, `close`, `setPosition`, `stopPositionChange`) for `blinds-zone` devices with parent `blinds-gateway` offline propagation
+
+### 🚀 Improvements & Upstream Parity (`Hubspace-Homeassistant` 6.0.2 → 8.5.0)
+
+- **Auth Hardening & OTP Login**: Persists `refreshToken` for automatic session recovery after bridge restarts, clears the stored password after login, and adds a two-step OTP verification flow in the app UI
+- **Unavailable Device Backoff**: Devices returning HTTP `403`/`404` are marked `not present` / `unavailable` and paused from polling until the next successful discovery
+- **Light Driver (`0.2.0`)**:
+  - Uses discovered `functionInstance` for `power` and `brightness` instead of hardcoded values
+  - Adds `LightEffects` capability with **Night Light Mode** (`color-mode: night-light`) and `-mcu` suffix stripping for device-hosted sequence effects (accepting both pretty and raw `-mcu` names)
+  - Adds preset brightness support (`brightness-presets`: `low`/`medium`/`high`) for fixtures like pre-lit trees
+  - Adds dual-channel RGB+WW controls (`setColorChannel`, `setWhiteChannel`, `setColorBrightness`, `setWhiteBrightness`) and `color-mode: mixed` transitions
+- **Portable AC Driver (`0.2.0`)**: Adds `Switch` capability (`on`/`off`) wired to `power`, synchronizes `setThermostatMode` with power state, and adds `continuousFan`, `autoOffTimer`, and diagnostic error attributes
+- **Fan Driver (`0.2.2`)**: Adds `autoOffTimer` (`setAutoOffTimer`) and uses discovered `powerInstance`
+- **Resilient State Parsing**: Safe numeric coercion for string-encoded numbers, atomic multi-value `sendHsCommands`, `hsMetadeviceId` routing for split/child devices, and `error` (`alerting`/`normal`) diagnostic event handling
+
+---
+
 ## Version 0.2.6 (2026-07-06)
 
 ### 🐛 Bug Fixes

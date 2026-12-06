@@ -1,5 +1,19 @@
 # Release Notes
 
+## Version 0.3.0 (2026-12-05)
+
+### ✨ New Features
+
+- **Refresh-Token Session Restore**: `POST /login` now accepts `{ refreshToken }` to restore a bridge session without requiring the account password after bridge restarts, and returns `refreshToken` on login
+- **Two-Step OTP / 2FA Login**: `POST /login` returns `{ otpRequired: true, otpSessionId }` when HubSpace challenges with `kc-otp-login-form`, paired with `POST /login/otp` (`{ otpSessionId, otpCode }`)
+
+### 🐛 Bug Fixes & Reliability
+
+- **Preserve Upstream HTTP Status Codes**: `GET /devices` and `GET /state/:id` now forward upstream `401`/`403`/`404` status codes and error details instead of returning generic `500` errors
+- **Secret Masking**: Request logging now masks `refreshToken` and `otpCode` in addition to `password`
+
+---
+
 ## Version 0.2.2 (2025-08-24)
 
 ### 🐛 Bug Fixes

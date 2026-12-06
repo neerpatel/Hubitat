@@ -94,7 +94,7 @@ Control lights, fans, and smart devices through a secure OAuth proxy that connec
 | Setting | Description | Required |
 |---------|-------------|----------|
 | **HubSpace Username** | Your HubSpace account email | ✅ Yes |
-| **HubSpace Password** | Your HubSpace account password | ✅ Yes |
+| **HubSpace Password** | Your HubSpace account password (cleared after login once refresh token is stored) | Initial login / reauth |
 | **Bridge Server URL** | URL of your running bridge server | ✅ Yes |
 | **Polling Interval** | Device state refresh frequency (seconds) | No (default: 30) |
 | **Enable Debug Logging** | Detailed logging for troubleshooting | No |
@@ -165,12 +165,17 @@ Hubitat/
 
 | Device Type | Capabilities | Status | Notes |
 |-------------|--------------|---------|-------|
-| **Smart Lights** | On/Off, Dimming, Color | ✅ Supported | Full feature support |
-| **Ceiling Fans** | Speed Control, Direction | ✅ Supported | Multiple speed levels |
-| **Smart Switches** | On/Off Control | ✅ Supported | Basic switching |
-| **Plugs/Outlets** | On/Off Control | ✅ Supported | Smart outlet control |
-| **Motion Sensors** | Motion Detection | 🔄 In Progress | Read-only support |
-| **Door/Window Sensors** | Open/Closed Status | 🔄 In Progress | Contact sensor support |
+| **Smart Lights** | On/Off, Dimming, Preset Brightness, Color, Color Temp, Night Light Mode, Effects (`-mcu`), Dual-Channel RGB+WW | ✅ Supported | Full feature support |
+| **Ceiling Fans** | Speed Control, Direction, Auto-Off Timer | ✅ Supported | Multiple speed levels |
+| **Exhaust Fans** | Auto-Off Timer, Motion Action, Humidity Sensitivity | ✅ Supported | Diagnostic sensors |
+| **Smart Switches & Outlets** | On/Off Control | ✅ Supported | Switches, outlets, landscape transformers |
+| **Portable AC** | Power Switch, Cooling Setpoint, Modes, Fan Speed, Sleep, Continuous Fan, Timer, Error Alerts | ✅ Supported | Full control + diagnostics |
+| **Thermostats** | Heating/Cooling Setpoints, Modes, Fan Mode, Safety Temps | ✅ Supported | Full control |
+| **Dehumidifiers** | Power, Current/Target Humidity, Mode, Fan Speed, Pump, Timer, Error Alerts | ✅ Supported | `HubSpace Dehumidifier` |
+| **Humidifiers** | Power, Current/Target Humidity, Mode, Mist Level, Wellness/Plant-Care Targets, Dark/Drying Mode, Timer, Error Alerts | ✅ Supported | `HubSpace Humidifier` |
+| **Smart Blinds** | Open, Close, Set Position, Stop (`WindowShade`) | ✅ Supported | `HubSpace Blinds` (`blinds-zone`) |
+| **Locks & Valves** | Lock/Unlock, Open/Close, Water Timer | ✅ Supported | `HubSpace Lock` / `HubSpace Valve` |
+| **Security Systems & Sensors** | Arm/Disarm, Alarm Status, Motion/Contact | ✅ Supported | `HubSpace Security System` |
 
 ### Installation Steps
 
@@ -269,7 +274,7 @@ Expected response:
   "status": "ok",
   "uptime": 3600,
   "sessions": 1,
-  "version": "0.2.0"
+  "version": "0.3.0"
 }
 ```
 

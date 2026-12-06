@@ -28,7 +28,7 @@
  */
 
 // Version helper (Kasa-style): include in logs and diagnostics
-String appVersion() { return "0.2.6" }
+String appVersion() { return "0.3.0" }
 
 
 definition(
@@ -60,11 +60,17 @@ def mainPage() {
     section("Bridge & Credentials") {
       input "nodeBridgeUrl", "text", title: "Bridge Server URL", description: "e.g., http://192.168.1.100:3000", required: true
       input "username", "text", title: "HubSpace Username/Email", required: true
-      input "password", "password", title: "HubSpace Password", required: true
+      input "password", "password", title: "HubSpace Password", description: (state.refreshToken ? "Optional while refresh token is active; only needed for re-authentication" : "Required for initial login"), required: (!state.refreshToken)
+      if (state.otpSessionId) {
+        paragraph "🔐 HubSpace requested a verification code (OTP). Enter it below and click Submit Verification Code."
+        input "otpCode", "text", title: "Verification Code (OTP)", required: false
+        input name: "submitOtp", type: "button", title: "Submit Verification Code"
+      }
       if (state.nodeSessionId) {
         paragraph "✅ Connected to bridge"
-        paragraph "Session: ${state.nodeSessionId}" 
+        paragraph "Session: ${state.nodeSessionId}"
         if (state.nodeBridgeAccountId) { paragraph "Account ID: ${state.nodeBridgeAccountId}" }
+        if (state.refreshToken) { paragraph "Refresh token stored (password cleared after login)" }
         input name: "testBridge", type: "button", title: "Test Bridge Connection"
         input name: "disconnectBridge", type: "button", title: "Disconnect Bridge"
       } else {
@@ -132,12 +138,18 @@ void appButtonHandler(String btn) {
   } else if (btn == "connectBridge") {
     log.debug "HubSpace Bridge: bridge connection requested"
     connectToNodeBridge()
+  } else if (btn == "submitOtp") {
+    log.debug "HubSpace Bridge: OTP verification submitted"
+    submitOtpToNodeBridge()
   } else if (btn == "testBridge") {
     log.debug "HubSpace Bridge: bridge test requested"
     testNodeBridgeConnection()
   } else if (btn == "disconnectBridge") {
     log.debug "HubSpace Bridge: bridge disconnect requested"
     state.nodeSessionId = null
+    state.refreshToken = null
+    state.otpSessionId = null
+    app?.removeSetting("otpCode")
     log.info "Disconnected from Node.js bridge"
   } else if (btn == "checkHealth") {
     log.debug "HubSpace Bridge: health check requested"
@@ -182,14 +194,18 @@ private connectToNodeBridge() {
     log.warn "Bridge URL not configured"
     return
   }
-  
-  if (!settings.username || !settings.password) {
-    log.warn "HubSpace credentials required for bridge authentication (app v${appVersion()})"
+
+  Map loginData = [:]
+  if (settings.password && settings.username) {
+    loginData = [username: settings.username, password: settings.password]
+  } else if (state.refreshToken) {
+    loginData = [refreshToken: state.refreshToken]
+  } else {
+    log.warn "HubSpace credentials or refresh token required for bridge authentication (app v${appVersion()})"
     return
   }
-  
+
   try {
-    def loginData = [username: settings.username, password: settings.password]
     log.info "[NodeBridge] POST /login ${settings.nodeBridgeUrl} (app v${appVersion()})"
     httpPost([
       uri: "${settings.nodeBridgeUrl}/login",
@@ -200,9 +216,13 @@ private connectToNodeBridge() {
     ]) { resp ->
       if (resp.status == 200) {
         def responseData = resp.data
-        state.nodeSessionId = responseData.sessionId
-        state.nodeBridgeAccountId = responseData.accountId
-        log.info "[NodeBridge] Connected (app v${appVersion()}). session=${state.nodeSessionId} accountId=${state.nodeBridgeAccountId}"
+        if (responseData?.otpRequired) {
+          state.otpSessionId = responseData.otpSessionId
+          state.nodeSessionId = null
+          log.info "[NodeBridge] OTP verification required (app v${appVersion()})"
+          return
+        }
+        applyLoginSuccess(responseData)
       } else {
         throw new Exception("[NodeBridge] Login failed (app v${appVersion()}) with status: ${resp.status}")
       }
@@ -210,6 +230,72 @@ private connectToNodeBridge() {
   } catch (Exception e) {
     log.error "[NodeBridge] Failed to connect (app v${appVersion()}): ${e.message}"
     state.nodeSessionId = null
+  }
+}
+
+private submitOtpToNodeBridge() {
+  if (!settings.nodeBridgeUrl || !state.otpSessionId || !settings.otpCode) {
+    log.warn "OTP session or verification code missing (app v${appVersion()})"
+    return
+  }
+
+  try {
+    def payload = [otpSessionId: state.otpSessionId, otpCode: settings.otpCode.toString().trim()]
+    log.info "[NodeBridge] POST /login/otp ${settings.nodeBridgeUrl} (app v${appVersion()})"
+    httpPost([
+      uri: "${settings.nodeBridgeUrl}/login/otp",
+      headers: ["Content-Type": "application/json"],
+      contentType: 'application/json',
+      body: groovy.json.JsonOutput.toJson(payload),
+      timeout: 15
+    ]) { resp ->
+      if (resp.status == 200) {
+        applyLoginSuccess(resp.data)
+      } else {
+        throw new Exception("[NodeBridge] OTP login failed (app v${appVersion()}) with status: ${resp.status}")
+      }
+    }
+  } catch (Exception e) {
+    log.error "[NodeBridge] OTP verification failed (app v${appVersion()}): ${e.message}"
+  }
+}
+
+private void applyLoginSuccess(responseData) {
+  state.nodeSessionId = responseData?.sessionId
+  state.nodeBridgeAccountId = responseData?.accountId
+  if (responseData?.refreshToken) {
+    state.refreshToken = responseData.refreshToken
+    // Clear stored account password once refresh token is persisted (matches upstream v8.0.0)
+    app?.removeSetting("password")
+  }
+  state.otpSessionId = null
+  app?.removeSetting("otpCode")
+  log.info "[NodeBridge] Connected (app v${appVersion()}). session=${state.nodeSessionId} accountId=${state.nodeBridgeAccountId}"
+}
+
+private Boolean restoreBridgeSession() {
+  if (!settings.nodeBridgeUrl || !state.refreshToken) {
+    return false
+  }
+  try {
+    log.info "[NodeBridge] Attempting session restore via refresh token (app v${appVersion()})"
+    Boolean ok = false
+    httpPost([
+      uri: "${settings.nodeBridgeUrl}/login",
+      headers: ["Content-Type": "application/json"],
+      contentType: 'application/json',
+      body: groovy.json.JsonOutput.toJson([refreshToken: state.refreshToken]),
+      timeout: 15
+    ]) { resp ->
+      if (resp.status == 200 && resp.data?.sessionId) {
+        applyLoginSuccess(resp.data)
+        ok = true
+      }
+    }
+    return ok
+  } catch (Exception e) {
+    log.warn "[NodeBridge] Session restore failed (app v${appVersion()}): ${e.message}"
+    return false
   }
 }
 
@@ -272,14 +358,19 @@ def healthCheck(force=false) {
 }
 
 def pollAll() {
-  if (!state.nodeSessionId) {
+  if (!state.nodeSessionId && !restoreBridgeSession()) {
     log.warn "Cannot poll devices - no Node bridge session"
     return
   }
   if (state.lastPolled == null) state.lastPolled = [:]
+  if (state.unavailableDevices == null) state.unavailableDevices = [:]
   Long nowMs = now()
   Integer defaultSec = ((settings.pollSeconds ?: 30) as int)
   getChildDevices()?.each { cd ->
+    if (state.unavailableDevices?.containsKey(cd.deviceNetworkId)) {
+      log.debug "Skipping unavailable device ${cd.displayName} until next discovery"
+      return
+    }
     Integer devSec = null
     try {
       def v = cd.getDataValue('devicePollSeconds')
@@ -294,14 +385,18 @@ def pollAll() {
   }
 }
 
-def pollChild(cd) {
-  def devId = cd.deviceNetworkId - "hubspace-"
+def pollChild(cd, Boolean isRetry=false) {
+  if (!cd) return
+  String devId = cd.getDataValue("hsMetadeviceId") ?: (cd.deviceNetworkId - "hubspace-")
   try {
     httpGet([
       uri: "${settings.nodeBridgeUrl}/state/${devId}",
       params: [session: state.nodeSessionId],
       timeout: 10
     ]) { resp ->
+      if (state.unavailableDevices?.containsKey(cd.deviceNetworkId)) {
+        state.unavailableDevices.remove(cd.deviceNetworkId)
+      }
       updateFromState(cd, resp.data)
       try {
         if (state.lastPolled == null) state.lastPolled = [:]
@@ -309,14 +404,37 @@ def pollChild(cd) {
       } catch (ignored) {}
     }
   } catch (Exception e) {
+    int status = extractHttpStatus(e)
+    if (status == 401 && !isRetry && restoreBridgeSession()) {
+      pollChild(cd, true)
+      return
+    }
+    if (status == 403 || status == 404) {
+      log.warn "Device ${cd.displayName} returned HTTP ${status}; marking unavailable until next discovery"
+      if (state.unavailableDevices == null) state.unavailableDevices = [:]
+      state.unavailableDevices[cd.deviceNetworkId] = now()
+      cd.sendEvent(name: "presence", value: "not present")
+      cd.sendEvent(name: "healthStatus", value: "unavailable")
+      return
+    }
     log.warn "Node bridge error polling device ${cd.displayName} (app v${appVersion()}): ${e.message}"
   }
+}
+
+private int extractHttpStatus(Throwable e) {
+  try {
+    if (e?.hasProperty("statusCode") && e.statusCode != null) { return (e.statusCode as int) }
+    if (e?.hasProperty("response") && e.response?.status != null) { return (e.response.status as int) }
+  } catch (ignored) {}
+  return 0
 }
 
 String driverForType(String t) {
   switch(t) {
     case "light": return "HubSpace Light"
     case "switch": return "HubSpace Switch"
+    case "power-outlet": return "HubSpace Switch"
+    case "landscape-transformer": return "HubSpace Switch"
     case "fan": return "HubSpace Fan"
     case "ceiling-fan": return "HubSpace Fan"
     case "exhaust-fan": return "HubSpace Exhaust Fan"
@@ -328,16 +446,32 @@ String driverForType(String t) {
     case "water-timer": return "HubSpace Valve"
     case "security-system": return "HubSpace Security System"
     case "security-system-sensor": return "HubSpace Security System Sensor"
+    case "dehumidifier": return "HubSpace Dehumidifier"
+    case "humidifier": return "HubSpace Humidifier"
+    case "blinds-zone": return "HubSpace Blinds"
     default: return "HubSpace Device"
   }
 }
 
-// Called by child driver commands
+// Called by child driver commands (single value)
 def sendHsCommand(String devId, String cmd, Map args=[:]) {
-  def values = [[functionClass: cmd, functionInstance: args.instance ?: null, value: args.value]]
+  def fi = args.containsKey("instance") ? args.instance : null
+  sendHsCommands(devId, [[functionClass: cmd, functionInstance: fi, value: args.value]])
+}
+
+// Called by child driver commands (atomic multi-value batch)
+def sendHsCommands(String devId, List<Map> values, Boolean isRetry=false) {
+  if (!state.nodeSessionId && !restoreBridgeSession()) {
+    log.warn "Cannot send command to ${devId} - no Node bridge session"
+    return
+  }
+  def childDevice = getChildDevices()?.find {
+    it.deviceNetworkId == "hubspace-${devId}" || it.getDataValue("hsMetadeviceId") == devId
+  }
+  String targetId = childDevice?.getDataValue("hsMetadeviceId") ?: devId
   try {
     httpPost([
-      uri: "${settings.nodeBridgeUrl}/command/${devId}",
+      uri: "${settings.nodeBridgeUrl}/command/${targetId}",
       params: [session: state.nodeSessionId],
       headers: ["Content-Type": "application/json; charset=utf-8"],
       contentType: 'application/json',
@@ -345,23 +479,37 @@ def sendHsCommand(String devId, String cmd, Map args=[:]) {
       timeout: 10
     ]) { resp ->
       if (resp.status != 200) {
-        log.warn "Node bridge command failed (app v${appVersion()}): $cmd $args -> ${resp.data}"
+        log.warn "Node bridge command failed (app v${appVersion()}): ${values} -> ${resp.data}"
       } else {
-        log.debug "Node bridge command successful (app v${appVersion()}): $cmd $args"
-        def childDevice = getChildDevices().find { it.deviceNetworkId == "hubspace-${devId}" }
+        log.debug "Node bridge command successful (app v${appVersion()}): ${values}"
         if (childDevice) {
-          runIn(2, "pollChild", [data: childDevice])
+          runIn(2, "pollChildByDni", [data: [dni: childDevice.deviceNetworkId]])
         }
       }
     }
   } catch (Exception e) {
-    log.error "Node bridge error sending command $cmd to device $devId (app v${appVersion()}): ${e.message}"
+    int status = extractHttpStatus(e)
+    if (status == 401 && !isRetry && restoreBridgeSession()) {
+      sendHsCommands(devId, values, true)
+      return
+    }
+    log.error "Node bridge error sending command to device ${targetId} (app v${appVersion()}): ${e.message}"
   }
+}
+
+def pollChildByDni(Map data) {
+  if (!data?.dni) return
+  def cd = getChildDevice(data.dni as String)
+  if (cd) { pollChild(cd) }
 }
 
 
 
-void refreshIndexAndDiscover() {
+void refreshIndexAndDiscover(Boolean isRetry=false) {
+  if (!state.nodeSessionId && !restoreBridgeSession()) {
+    log.warn "Cannot discover devices - no Node bridge session"
+    return
+  }
   // Maintain a discovery cache similar to Kasa app's state.devices
   Map<String, Map> disc = state.devices ?: [:]
 
@@ -378,9 +526,20 @@ void refreshIndexAndDiscover() {
       allDevices = (resp?.data as List) ?: []
     }
   } catch (Throwable t) {
+    int status = extractHttpStatus(t)
+    if (status == 401 && !isRetry && restoreBridgeSession()) {
+      refreshIndexAndDiscover(true)
+      return
+    }
     log.warn "Failed to retrieve devices from Hubspace API: ${t?.message}"
     return
   }
+
+  // Successful discovery resets unavailable backoff list (matches upstream v8.0.0)
+  state.unavailableDevices = [:]
+
+  // Track gateway availability for blinds-zone children
+  Map<String, Boolean> gatewayAvailable = [:]
 
   // Normalize and cache
   allDevices.each { Map d ->
@@ -389,7 +548,7 @@ void refreshIndexAndDiscover() {
 
     String id = (d.id ?: d.deviceId ?: d.metadeviceId ?: d.device_id)?.toString()
     String type = resolveDeviceClass(d)
-    String name = resolveDeviceName(d, id)
+    String name = resolveDeviceName(d, id)?.trim()
     String deviceId = (d.deviceId ?: d.device_id)?.toString()
     List children = []
     try {
@@ -398,6 +557,14 @@ void refreshIndexAndDiscover() {
       }
     } catch (ignored) {}
     if (!id || !type) { return }
+
+    if (type == "blinds-gateway") {
+      def stList = (d.states instanceof Map) ? d.states?.values : (d.states instanceof List ? d.states : [])
+      def availEntry = (stList instanceof List) ? stList.find { it?.functionClass == "available" } : null
+      if (availEntry != null) {
+        gatewayAvailable[id] = (availEntry.value == true || availEntry.value?.toString() == "true")
+      }
+    }
 
     String dni = "hubspace-${id}"
     disc[dni] = [
@@ -409,9 +576,122 @@ void refreshIndexAndDiscover() {
       children: children,
       raw: d
     ]
+
+    // Sync discovered metadata onto already-installed child devices
+    def existing = getChildDevice(dni)
+    if (existing) {
+      applyDeviceMetadata(existing, disc[dni])
+    }
+  }
+
+  // Propagate blinds-gateway offline status to installed blinds-zone devices
+  disc.each { String dni, Map rec ->
+    if (rec.type == "blinds-gateway" && gatewayAvailable.containsKey(rec.id) && !gatewayAvailable[rec.id]) {
+      (rec.children ?: []).each { String cid ->
+        def zoneChild = getChildDevice("hubspace-${cid}")
+        if (zoneChild) {
+          zoneChild.sendEvent(name: "presence", value: "not present")
+        }
+      }
+    }
   }
 
   state.devices = disc
+}
+
+private void applyDeviceMetadata(cd, Map rec) {
+  if (!cd || !rec) return
+  try {
+    if (rec.id) { cd.updateDataValue("hsMetadeviceId", rec.id as String) }
+    if (rec.type) { cd.updateDataValue("hsType", rec.type as String) }
+
+    List funcs = []
+    if (rec.raw?.description?.functions instanceof List) {
+      funcs = rec.raw.description.functions
+    } else if (rec.raw?.functions instanceof List) {
+      funcs = rec.raw.functions
+    }
+    if (!funcs) return
+
+    // Discover exact functionInstance for power, brightness, timer, blinds-open
+    def powerFn = funcs.find { it?.functionClass == "power" }
+    if (powerFn != null) {
+      cd.updateDataValue("powerInstance", powerFn.functionInstance ? (powerFn.functionInstance as String) : "")
+    }
+
+    def primaryBrightFn = funcs.find { it?.functionClass == "brightness" && (!it?.functionInstance || it?.functionInstance == "primary") }
+    def presetBrightFn = funcs.find { it?.functionClass == "brightness-presets" }
+    if (primaryBrightFn != null) {
+      cd.updateDataValue("brightnessInstance", primaryBrightFn.functionInstance ? (primaryBrightFn.functionInstance as String) : "")
+      cd.updateDataValue("brightnessMode", "numeric")
+    } else if (presetBrightFn != null) {
+      cd.updateDataValue("brightnessMode", "presets")
+    }
+
+    // Dual-channel RGB+WW detection (toggle/brightness with color + white instances)
+    boolean hasColorChan = funcs.any { (it?.functionClass == "toggle" || it?.functionClass == "brightness") && it?.functionInstance == "color" }
+    boolean hasWhiteChan = funcs.any { (it?.functionClass == "toggle" || it?.functionClass == "brightness") && it?.functionInstance == "white" }
+    if (hasColorChan && hasWhiteChan) {
+      cd.updateDataValue("isDualChannel", "true")
+    }
+
+    // Color support
+    if (funcs.any { it?.functionClass == "color-rgb" }) {
+      cd.updateDataValue("supportsColor", "true")
+    }
+
+    // Night Light & Light Effects (strip -mcu suffix for display, keep raw mapping)
+    def colorModeFn = funcs.find { it?.functionClass == "color-mode" }
+    List<String> colorModes = (colorModeFn?.values ?: []).collect { it?.name?.toString() }.findAll { it }
+    boolean supportsNightLight = colorModes.contains("night-light")
+    if (supportsNightLight) {
+      cd.updateDataValue("supportsNightLight", "true")
+    }
+
+    Map<String, Map> rawEffects = [:]
+    Map<Integer, String> effectsMenu = [:]
+    int idx = 1
+    if (supportsNightLight) {
+      effectsMenu[idx++] = "Night Light Mode"
+      rawEffects["Night Light Mode"] = [fc: "color-mode", fi: null, value: "night-light"]
+    }
+    funcs.findAll { it?.functionClass == "color-sequence" }.each { seqFn ->
+      String fi = seqFn.functionInstance ? (seqFn.functionInstance as String) : null
+      (seqFn.values ?: []).each { v ->
+        String rawName = v?.name?.toString()
+        if (!rawName || rawName == "custom") return
+        String pretty = prettyEffectName(rawName)
+        if (!rawEffects.containsKey(pretty)) {
+          effectsMenu[idx++] = pretty
+          rawEffects[pretty] = [fc: "color-sequence", fi: fi, value: rawName]
+        }
+      }
+    }
+    if (effectsMenu) {
+      cd.updateDataValue("lightEffectsRaw", groovy.json.JsonOutput.toJson(rawEffects))
+      cd.sendEvent(name: "lightEffects", value: groovy.json.JsonOutput.toJson(effectsMenu))
+    }
+
+    // Blinds open instance (e.g. blinds-open-1)
+    def blindsFn = funcs.find { it?.functionClass == "blinds-open" }
+    if (blindsFn != null) {
+      cd.updateDataValue("blindsOpenInstance", blindsFn.functionInstance ? (blindsFn.functionInstance as String) : "blinds-open-1")
+    }
+
+    // Timer functionClass/functionInstance (fan timer/fan-power vs auto-off-timer vs power-off-timer)
+    def timerFn = funcs.find { it?.functionClass in ["timer", "auto-off-timer", "power-off-timer"] }
+    if (timerFn != null) {
+      cd.updateDataValue("timerFunctionClass", timerFn.functionClass as String)
+      cd.updateDataValue("timerFunctionInstance", timerFn.functionInstance ? (timerFn.functionInstance as String) : "")
+    }
+  } catch (Throwable t) {
+    log.debug "applyDeviceMetadata warning for ${cd?.displayName}: ${t?.message}"
+  }
+}
+
+private String prettyEffectName(String rawName) {
+  if (!rawName) return rawName
+  return rawName.endsWith("-mcu") ? rawName.substring(0, rawName.length() - 4) : rawName
 }
 
 private String resolveDeviceClass(Map d) {
@@ -646,6 +926,7 @@ def addDevices() {
           )
           cadded?.updateDataValue("hsType", crec.type as String)
           if (rec.id) { cadded?.updateDataValue("hsParentId", rec.id as String) }
+          applyDeviceMetadata(cadded, crec)
           created << (crec.name ?: cdni)
           log.info "Installed child ${crec.name} (${crec.type}) for parent ${rec.name}"
           pauseExecution(150)
@@ -660,6 +941,7 @@ def addDevices() {
           [label: rec.name ?: dni, isComponent: false]
         )
         added?.updateDataValue("hsType", rec.type as String)
+        applyDeviceMetadata(added, rec)
         created << (rec.name ?: dni)
         log.info "Installed ${rec.name} (${rec.type})"
       }
@@ -730,6 +1012,22 @@ private updateFromState(cd, Map deviceData) {
   }
 }
 
+private Integer toIntSafe(value) {
+  if (value == null) return null
+  if (value instanceof Number) return (value as Number).intValue()
+  String s = value.toString().trim()
+  if (s.isBigDecimal()) return (s as BigDecimal).intValue()
+  return null
+}
+
+private Float toFloatSafe(value) {
+  if (value == null) return null
+  if (value instanceof Number) return (value as Number).floatValue()
+  String s = value.toString().trim()
+  if (s.isBigDecimal()) return (s as BigDecimal).floatValue()
+  return null
+}
+
 private processStateValue(cd, String functionClass, String functionInstance, value) {
   switch (functionClass) {
     case "values":
@@ -746,7 +1044,24 @@ private processStateValue(cd, String functionClass, String functionInstance, val
       } catch (ignored) {}
       break
     case "brightness":
-      cd.sendEvent(name: "level", value: (value as int))
+      Integer bVal = toIntSafe(value)
+      if (bVal != null) {
+        if (functionInstance == "color") {
+          cd.sendEvent(name: "colorBrightness", value: bVal)
+        } else if (functionInstance == "white") {
+          cd.sendEvent(name: "whiteBrightness", value: bVal)
+        } else {
+          cd.sendEvent(name: "level", value: bVal)
+        }
+      }
+      break
+    case "brightness-presets":
+      String preset = value?.toString()?.toLowerCase()
+      if (preset) {
+        cd.sendEvent(name: "brightnessPreset", value: preset)
+        Integer pct = (preset == "low") ? 33 : ((preset == "medium") ? 66 : ((preset == "high") ? 100 : null))
+        if (pct != null) { cd.sendEvent(name: "level", value: pct) }
+      }
       break
     case "color-temperature":
       try {
@@ -763,22 +1078,60 @@ private processStateValue(cd, String functionClass, String functionInstance, val
       break
     case "color-mode":
       // Map HubSpace color modes to Hubitat colorMode values
-      def cm = (value as String)
-      def hubitatMode = (cm == 'color') ? 'RGB' : ((cm == 'white') ? 'CT' : cm)
-      cd.sendEvent(name: "colorMode", value: hubitatMode)
+      String cm = value?.toString()
+      if (cm) {
+        cd.sendEvent(name: "hubspaceColorMode", value: cm)
+        if (cm == "night-light") {
+          cd.sendEvent(name: "colorMode", value: "EFFECTS")
+          cd.sendEvent(name: "effectName", value: "Night Light Mode")
+        } else if (cm == "color") {
+          cd.sendEvent(name: "colorMode", value: "RGB")
+        } else if (cm == "white") {
+          cd.sendEvent(name: "colorMode", value: "CT")
+        } else if (cm == "sequence") {
+          cd.sendEvent(name: "colorMode", value: "EFFECTS")
+        } else {
+          cd.sendEvent(name: "colorMode", value: cm)
+        }
+      }
+      break
+    case "color-sequence":
+      String rawSeq = value?.toString()
+      if (rawSeq && rawSeq != "custom") {
+        cd.sendEvent(name: "effectName", value: prettyEffectName(rawSeq))
+      }
       break
     case "color-rgb":
       if (value instanceof Map) {
-        def rgb = value
-        def hsv = rgbToHSV(rgb.r as int, rgb.g as int, rgb.b as int)
-        cd.sendEvent(name: "hue", value: hsv.h)
-        cd.sendEvent(name: "saturation", value: hsv.s)
+        def rgb = (value['color-rgb'] instanceof Map) ? value['color-rgb'] : value
+        Integer r = toIntSafe(rgb?.r)
+        Integer g = toIntSafe(rgb?.g)
+        Integer b = toIntSafe(rgb?.b)
+        if (r != null && g != null && b != null) {
+          def hsv = rgbToHSV(r, g, b)
+          cd.sendEvent(name: "hue", value: hsv.h)
+          cd.sendEvent(name: "saturation", value: hsv.s)
+        }
       }
       try { cd.updateDataValue('supportsColor', 'true') } catch (ignored) {}
+      break
+    case "toggle":
+      String tVal = value?.toString()?.toLowerCase()
+      if (functionInstance == "color") {
+        cd.sendEvent(name: "colorChannelSwitch", value: (tVal == "on" || tVal == "enabled") ? "on" : "off")
+      } else if (functionInstance == "white") {
+        cd.sendEvent(name: "whiteChannelSwitch", value: (tVal == "on" || tVal == "enabled") ? "on" : "off")
+      } else if (functionInstance == "comfort-breeze") {
+        cd.sendEvent(name: "comfortBreeze", value: (tVal == "on" || tVal == "enabled") ? "on" : "off")
+      }
       break
     case "fan-speed":
       if (functionInstance == "ac-fan-speed") {
         cd.sendEvent(name: "thermostatFanMode", value: value as String)
+      } else if (functionInstance == "dehumidifier-fan-speed") {
+        String dv = value?.toString()
+        String mapped = (dv == "fan-speed-2-050") ? "low" : ((dv == "fan-speed-2-100") ? "high" : dv)
+        cd.sendEvent(name: "fanSpeed", value: mapped)
       } else {
         // value pattern: fan-speed-<maxLevels>-<percent>
         String v = (value as String)
@@ -832,11 +1185,57 @@ private processStateValue(cd, String functionClass, String functionInstance, val
       cd.sendEvent(name: "humidity", value: value == "above-threshold" ? "active" : "inactive")
       break
     case "auto-off-timer":
-      cd.sendEvent(name: "autoOffTimer", value: value as int)
+    case "timer":
+    case "power-off-timer":
+      Integer tMin = toIntSafe(value)
+      if (tMin != null) { cd.sendEvent(name: "autoOffTimer", value: tMin) }
+      break
+    case "humidity":
+      if (functionInstance == "current") {
+        Integer hum = toIntSafe(value)
+        if (hum != null) { cd.sendEvent(name: "humidity", value: hum, unit: "%") }
+      } else if (functionInstance == "target" || functionInstance == "auto-target") {
+        Integer th = toIntSafe(value)
+        if (th != null) { cd.sendEvent(name: "targetHumidity", value: th, unit: "%") }
+      } else if (functionInstance == "wellness-target") {
+        cd.sendEvent(name: "wellnessTarget", value: value?.toString())
+      } else if (functionInstance == "plant-care-target") {
+        cd.sendEvent(name: "plantCareTarget", value: value?.toString())
+      }
+      break
+    case "pump":
+      cd.sendEvent(name: "pump", value: value?.toString())
+      break
+    case "atomization-level":
+      cd.sendEvent(name: "mistLevel", value: value?.toString())
+      break
+    case "dark-mode":
+      cd.sendEvent(name: "darkMode", value: value?.toString())
+      break
+    case "drying-mode":
+      cd.sendEvent(name: "dryingMode", value: value?.toString())
+      break
+    case "continuous-fan":
+      cd.sendEvent(name: "continuousFan", value: value?.toString())
+      break
+    case "indication":
+      if (functionInstance == "filter-drying-mode") {
+        cd.sendEvent(name: "filterDryingMode", value: value?.toString())
+      }
+      break
+    case "blinds-open":
+      Integer pos = toIntSafe(value)
+      if (pos != null) {
+        int clamped = Math.max(0, Math.min(100, pos))
+        cd.sendEvent(name: "position", value: clamped, unit: "%")
+        String shade = (clamped == 0) ? "closed" : ((clamped == 100) ? "open" : "partially open")
+        cd.sendEvent(name: "windowShade", value: shade)
+      }
       break
     case "timer-duration":
       // Water timer duration setting
-      cd.sendEvent(name: "duration", value: value as int)
+      Integer dur = toIntSafe(value)
+      if (dur != null) { cd.sendEvent(name: "duration", value: dur) }
       break
     case "motion-action":
       cd.sendEvent(name: "motionAction", value: value as String)
@@ -850,16 +1249,25 @@ private processStateValue(cd, String functionClass, String functionInstance, val
       cd.sendEvent(name: "alarm", value: value as String)
       break
     case "temperature":
-      if (functionInstance == "current-temp") {
-        cd.sendEvent(name: "temperature", value: value as float)
-      } else if (functionInstance == "cooling-target") {
-        cd.sendEvent(name: "coolingSetpoint", value: value as float)
-      } else if (functionInstance == "heating-target") {
-        cd.sendEvent(name: "heatingSetpoint", value: value as float)
+      Float tempVal = toFloatSafe(value)
+      if (tempVal != null) {
+        if (functionInstance == "current-temp") {
+          cd.sendEvent(name: "temperature", value: tempVal)
+        } else if (functionInstance == "cooling-target") {
+          cd.sendEvent(name: "coolingSetpoint", value: tempVal)
+        } else if (functionInstance == "heating-target") {
+          cd.sendEvent(name: "heatingSetpoint", value: tempVal)
+        }
       }
       break
     case "mode":
-      cd.sendEvent(name: "thermostatMode", value: value as String)
+      if (functionInstance == "dehumidifier-mode") {
+        cd.sendEvent(name: "dehumidifierMode", value: value as String)
+      } else if (functionInstance == "humidifier-mode") {
+        cd.sendEvent(name: "humidifierMode", value: value as String)
+      } else {
+        cd.sendEvent(name: "thermostatMode", value: value as String)
+      }
       break
     case "sleep":
       cd.sendEvent(name: "sleepMode", value: value as String)
@@ -906,6 +1314,28 @@ private processStateValue(cd, String functionClass, String functionInstance, val
     case "scheduler-flags":
       cd.sendEvent(name: "schedulerFlags", value: value as String)
       break
+    case "error":
+      // Diagnostic error sensors used by Portable AC, Dehumidifier, Humidifier (alerting / normal)
+      String errInst = (functionInstance ?: 'error')?.toString()
+      String errVal = value?.toString()?.toLowerCase() ?: 'normal'
+      Map<String, String> errAttrMap = [
+        "water-tray-full": "waterTrayFull",
+        "indoor-temperature-sensor-failed": "indoorTempSensorFailed",
+        "indoor-coil-temperature-sensor-failed": "indoorCoilTempSensorFailed",
+        "check-filter": "checkFilter",
+        "eeprom": "eepromError",
+        "evaporator-temperature-sensor-failed": "evaporatorTempSensorFailed",
+        "low-water-alert": "lowWater",
+        "water-tank-lifted": "waterTankLifted",
+        "humidifier-filter-replacement-needed": "filterReplacementNeeded",
+        "tank-cleaning-needed": "tankCleaningNeeded"
+      ]
+      String attrName = errAttrMap[errInst] ?: errInst.replace('-', '_')
+      cd.sendEvent(name: attrName, value: errVal)
+      if (errVal == 'alerting' || errVal == 'true') {
+        cd.sendEvent(name: 'healthStatus', value: 'error')
+      }
+      break
     case "error-flag":
       // Emit a per-instance boolean flag and an aggregate status
       def inst = (functionInstance ?: 'error')?.toString().replace('-', '_')
@@ -916,7 +1346,8 @@ private processStateValue(cd, String functionClass, String functionInstance, val
       }
       break
     case "battery-level":
-      cd.sendEvent(name: "battery", value: value as int)
+      Integer bat = toIntSafe(value)
+      if (bat != null) { cd.sendEvent(name: "battery", value: bat, unit: "%") }
       break
     // Handle switches and power outlets
     case "switch":

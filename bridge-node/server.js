@@ -25,11 +25,14 @@ const CONFIG = {
   API_HOST: "api2.afero.net",
   DATA_HOST: "semantics2.afero.net",
   SESSION_CLEANUP_INTERVAL: 60000, // 1 minute
+  OTP_SESSION_TTL: 5 * 60 * 1000, // 5 minutes
   TOKEN_REFRESH_BUFFER: 5000, // 5 seconds
 };
 
 // In-memory session store: sessionId -> { id_token, access_token, refresh_token, expiration, accountId, lastAccess }
 const sessions = new Map();
+// Short-lived pending OTP flows: otpSessionId -> { cookies, actionUrl, verifier, username, createdAt }
+const pendingOtpSessions = new Map();
 
 // Initialize Express app
 const app = express();
@@ -125,6 +128,13 @@ function cleanupSessions() {
       logger.info(`[cleanup] Removed expired session: ${sessionId}`);
     }
   }
+
+  for (const [otpSessionId, pending] of pendingOtpSessions.entries()) {
+    if (!pending.createdAt || now - pending.createdAt > CONFIG.OTP_SESSION_TTL) {
+      pendingOtpSessions.delete(otpSessionId);
+      logger.info(`[cleanup] Removed expired OTP session: ${otpSessionId}`);
+    }
+  }
 }
 
 // ===== REQUEST LOGGING MIDDLEWARE =====
@@ -134,7 +144,13 @@ app.use((req, _res, next) => {
     const safeBody =
       req.body && typeof req.body === "object"
         ? Object.keys(req.body).reduce((acc, k) => {
-            acc[k] = k.toLowerCase().includes("password") ? "***" : req.body[k];
+            const lk = k.toLowerCase();
+            acc[k] =
+              lk.includes("password") ||
+              lk.includes("token") ||
+              lk.includes("otp")
+                ? "***"
+                : req.body[k];
             return acc;
           }, {})
         : undefined;
@@ -160,7 +176,128 @@ app.use((req, _res, next) => {
 // ===== AUTHENTICATION FUNCTIONS =====
 
 /**
- * Perform complete OAuth login flow
+ * Resolve Afero accountId from an access/id token
+ */
+async function resolveAccountId(token) {
+  const meResp = await http("GET", getApiUrl("/v1/users/me"), {
+    headers: defaultHeaders({
+      Authorization: `Bearer ${token}`,
+      Host: CONFIG.API_HOST,
+    }),
+  });
+
+  if (!meResp.ok) {
+    const errText = await meResp.text();
+    const err = new Error(
+      `Failed to resolve accountId: ${meResp.status} ${errText}`
+    );
+    err.statusCode = meResp.status;
+    throw err;
+  }
+
+  const meJson = await meResp.json();
+  const accountId = meJson?.accountAccess?.[0]?.account?.accountId;
+
+  if (!accountId) {
+    throw new Error("Unable to resolve accountId");
+  }
+
+  return accountId;
+}
+
+/**
+ * Exchange authorization code for OAuth tokens and resolve accountId
+ */
+async function exchangeCodeForSession(code, verifier) {
+  const tokenUrl = getAuthUrl("protocol/openid-connect/token");
+  const tokenBody = qs.stringify({
+    grant_type: "authorization_code",
+    client_id: CONFIG.CLIENT_ID,
+    redirect_uri: CONFIG.REDIRECT_URI,
+    code,
+    code_verifier: verifier,
+  });
+
+  const tokenResp = await http("POST", tokenUrl, {
+    headers: defaultHeaders({
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "application/json",
+      Host: CONFIG.AUTH_HOST,
+    }),
+    body: tokenBody,
+  });
+
+  const tokenJson = await tokenResp.json();
+  if (!tokenResp.ok) {
+    const err = new Error(
+      `Token exchange failed: ${tokenResp.status} ${JSON.stringify(tokenJson)}`
+    );
+    err.statusCode = tokenResp.status;
+    throw err;
+  }
+
+  const { id_token, access_token, refresh_token, expires_in } = tokenJson;
+  const expiration = Date.now() + (expires_in - 5) * 1000;
+  const accountId = await resolveAccountId(id_token || access_token);
+
+  return {
+    id_token,
+    access_token,
+    refresh_token,
+    expiration,
+    accountId,
+    lastAccess: Date.now(),
+  };
+}
+
+/**
+ * Restore a session directly from a persisted refresh token (no password needed)
+ */
+async function loginWithRefreshToken(refreshToken) {
+  const tokenUrl = getAuthUrl("protocol/openid-connect/token");
+  const body = qs.stringify({
+    grant_type: "refresh_token",
+    client_id: CONFIG.CLIENT_ID,
+    refresh_token: refreshToken,
+    scope: "openid email offline_access profile",
+  });
+
+  const resp = await http("POST", tokenUrl, {
+    headers: defaultHeaders({
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "application/json",
+      Host: CONFIG.AUTH_HOST,
+    }),
+    body,
+  });
+
+  const json = await resp.json();
+  if (!resp.ok) {
+    const err = new Error(
+      `Refresh-token login failed: ${resp.status} ${JSON.stringify(json)}`
+    );
+    err.statusCode = resp.status === 400 ? 401 : resp.status;
+    throw err;
+  }
+
+  const id_token = json.id_token;
+  const access_token = json.access_token;
+  const nextRefresh = json.refresh_token || refreshToken;
+  const expiration = Date.now() + (json.expires_in - 5) * 1000;
+  const accountId = await resolveAccountId(id_token || access_token);
+
+  return {
+    id_token,
+    access_token,
+    refresh_token: nextRefresh,
+    expiration,
+    accountId,
+    lastAccess: Date.now(),
+  };
+}
+
+/**
+ * Perform complete OAuth login flow (or pause for OTP if required)
  */
 async function performLogin(username, password) {
   const { verifier, challenge } = genPkce();
@@ -231,72 +368,96 @@ async function performLogin(username, password) {
     redirect: "manual",
   });
 
+  const postCookies = parseSetCookie(postResp) || cookies;
   const loginHtml = await postResp.text();
   if (postResp.status === 200 && loginHtml.includes("kc-otp-login-form")) {
-    throw new Error(
-      "HubSpace account requires a verification code; OTP login is not supported by this bridge yet"
-    );
+    const $otp = loadHtml(loginHtml);
+    const otpForm = $otp("form#kc-otp-login-form");
+    let otpAction = (otpForm.attr("action") || "").replace(/&amp;/g, "&");
+    if (!otpAction) {
+      throw new Error("OTP form found but action URL is missing");
+    }
+    if (otpAction.startsWith("/")) {
+      otpAction = `https://${CONFIG.AUTH_HOST}${otpAction}`;
+    }
+    const otpSessionId = uuidv4();
+    pendingOtpSessions.set(otpSessionId, {
+      cookies: postCookies,
+      actionUrl: otpAction,
+      verifier,
+      username,
+      createdAt: Date.now(),
+    });
+    return { otpRequired: true, otpSessionId };
   }
 
   const location = postResp.headers.get("location") || "";
   const code = location.match(/[?&]code=([^&]+)/)?.[1];
 
   if (!code) {
-    throw new Error(`No auth code in response; status ${postResp.status}`);
+    const err = new Error(`No auth code in response; status ${postResp.status}`);
+    err.statusCode = postResp.status === 200 ? 401 : postResp.status;
+    throw err;
   }
 
-  // Step 3: Exchange code for tokens
-  const tokenUrl = getAuthUrl("protocol/openid-connect/token");
-  const tokenBody = qs.stringify({
-    grant_type: "authorization_code",
-    client_id: CONFIG.CLIENT_ID,
-    redirect_uri: CONFIG.REDIRECT_URI,
-    code,
-    code_verifier: verifier,
-  });
+  // Step 3 & 4: Exchange code for tokens and resolve accountId
+  return exchangeCodeForSession(code, verifier);
+}
 
-  const tokenResp = await http("POST", tokenUrl, {
+/**
+ * Complete a pending OTP login challenge
+ */
+async function completeOtpLogin(otpSessionId, otpCode) {
+  const pending = pendingOtpSessions.get(otpSessionId);
+  if (!pending) {
+    const err = new Error("Invalid or expired OTP session");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const otpBody = qs.stringify({ otp: String(otpCode).trim(), login: "Sign In" });
+  const otpResp = await http("POST", pending.actionUrl, {
     headers: defaultHeaders({
       "Content-Type": "application/x-www-form-urlencoded",
-      Accept: "application/json",
-      Host: CONFIG.AUTH_HOST,
+      "x-requested-with": CONFIG.REQUESTED_WITH,
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      Cookie: pending.cookies,
     }),
-    body: tokenBody,
+    body: otpBody,
+    redirect: "manual",
   });
 
-  const tokenJson = await tokenResp.json();
-  if (!tokenResp.ok) {
-    throw new Error(
-      `Token exchange failed: ${tokenResp.status} ${JSON.stringify(tokenJson)}`
-    );
+  const location = otpResp.headers.get("location") || "";
+  const code = location.match(/[?&]code=([^&]+)/)?.[1];
+
+  if (!code) {
+    const html = await otpResp.text();
+    if (otpResp.status === 200 && html.includes("kc-otp-login-form")) {
+      // Refresh form action URL in case user retries with a corrected code
+      const $otp = loadHtml(html);
+      let nextAction = ($otp("form#kc-otp-login-form").attr("action") || "").replace(
+        /&amp;/g,
+        "&"
+      );
+      if (nextAction.startsWith("/")) {
+        nextAction = `https://${CONFIG.AUTH_HOST}${nextAction}`;
+      }
+      if (nextAction) {
+        pending.actionUrl = nextAction;
+        pending.cookies = parseSetCookie(otpResp) || pending.cookies;
+      }
+      const err = new Error("Invalid OTP verification code");
+      err.statusCode = 401;
+      throw err;
+    }
+    pendingOtpSessions.delete(otpSessionId);
+    const err = new Error(`OTP authentication failed; status ${otpResp.status}`);
+    err.statusCode = otpResp.status === 200 ? 401 : otpResp.status;
+    throw err;
   }
 
-  const { id_token, access_token, refresh_token, expires_in } = tokenJson;
-  const expiration = Date.now() + (expires_in - 5) * 1000;
-
-  // Step 4: Get account ID
-  const meResp = await http("GET", getApiUrl("/v1/users/me"), {
-    headers: defaultHeaders({
-      Authorization: `Bearer ${id_token || access_token}`,
-      Host: CONFIG.API_HOST,
-    }),
-  });
-
-  const meJson = await meResp.json();
-  const accountId = meJson?.accountAccess?.[0]?.account?.accountId;
-
-  if (!accountId) {
-    throw new Error("Unable to resolve accountId");
-  }
-
-  return {
-    id_token,
-    access_token,
-    refresh_token,
-    expiration,
-    accountId,
-    lastAccess: Date.now(),
-  };
+  pendingOtpSessions.delete(otpSessionId);
+  return exchangeCodeForSession(code, pending.verifier);
 }
 
 /**
@@ -347,25 +508,79 @@ async function refreshIfNeeded(sess) {
 // ===== API ENDPOINTS =====
 
 /**
- * POST /login - Authenticate with HubSpace credentials
+ * POST /login - Authenticate with HubSpace credentials or restore via refreshToken
  */
 app.post("/login", async (req, res) => {
-  const { username, password } = req.body || {};
+  const { username, password, refreshToken } = req.body || {};
 
-  if (!username || !password) {
-    return res.status(400).json({ error: "username and password required" });
+  if (!refreshToken && (!username || !password)) {
+    return res
+      .status(400)
+      .json({ error: "refreshToken or username and password required" });
   }
 
   try {
-    logger.info(`[auth] Starting login for ${username}`);
-    const tok = await performLogin(username, password);
+    let tok;
+    if (refreshToken) {
+      logger.info("[auth] Restoring session from refresh token");
+      tok = await loginWithRefreshToken(refreshToken);
+    } else {
+      logger.info(`[auth] Starting login for ${username}`);
+      tok = await performLogin(username, password);
+    }
+
+    if (tok.otpRequired) {
+      logger.info(`[auth] OTP required for ${username}, otpSession=${tok.otpSessionId}`);
+      return res.status(200).json({
+        otpRequired: true,
+        otpSessionId: tok.otpSessionId,
+      });
+    }
+
     const sessionId = uuidv4();
     sessions.set(sessionId, tok);
-    logger.info(`[auth] Login success for ${username}, session=${sessionId}`);
-    res.json({ sessionId, accountId: tok.accountId });
+    logger.info(
+      `[auth] Login success, session=${sessionId} accountId=${tok.accountId}`
+    );
+    res.json({
+      sessionId,
+      accountId: tok.accountId,
+      refreshToken: tok.refresh_token,
+    });
   } catch (e) {
-    console.error("[auth] Login failed", e);
-    res.status(500).json({ error: e.message });
+    logger.error(`[auth] Login failed: ${e.message}`);
+    res.status(e.statusCode || 500).json({ error: e.message });
+  }
+});
+
+/**
+ * POST /login/otp - Complete OTP verification for a pending login
+ */
+app.post("/login/otp", async (req, res) => {
+  const { otpSessionId, otpCode } = req.body || {};
+
+  if (!otpSessionId || !otpCode) {
+    return res
+      .status(400)
+      .json({ error: "otpSessionId and otpCode required" });
+  }
+
+  try {
+    logger.info(`[auth] Completing OTP login for otpSession=${otpSessionId}`);
+    const tok = await completeOtpLogin(otpSessionId, otpCode);
+    const sessionId = uuidv4();
+    sessions.set(sessionId, tok);
+    logger.info(
+      `[auth] OTP login success, session=${sessionId} accountId=${tok.accountId}`
+    );
+    res.json({
+      sessionId,
+      accountId: tok.accountId,
+      refreshToken: tok.refresh_token,
+    });
+  } catch (e) {
+    logger.error(`[auth] OTP login failed: ${e.message}`);
+    res.status(e.statusCode || 500).json({ error: e.message });
   }
 });
 
@@ -392,6 +607,16 @@ app.get("/devices", async (req, res) => {
         Host: CONFIG.DATA_HOST,
       }),
     });
+
+    if (!resp.ok) {
+      const errText = await resp.text();
+      logger.warn(
+        `[devices] upstream error account=${sess.accountId} status=${resp.status} body=${errText}`
+      );
+      return res
+        .status(resp.status)
+        .json({ error: errText || `Upstream HTTP ${resp.status}`, upstreamStatus: resp.status });
+    }
 
     const data = await resp.json();
     logger.info(
@@ -453,6 +678,15 @@ app.get("/state/:id", async (req, res) => {
     });
 
     logger.info(`[state] device=${deviceId} status=${resp.status}`);
+    if (!resp.ok) {
+      const errText = await resp.text();
+      logger.warn(
+        `[state] upstream error device=${deviceId} status=${resp.status} body=${errText}`
+      );
+      return res
+        .status(resp.status)
+        .json({ error: errText || `Upstream HTTP ${resp.status}`, upstreamStatus: resp.status });
+    }
     const json = await resp.json();
     res.json(json);
   } catch (e) {
