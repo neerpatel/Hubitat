@@ -1,0 +1,43 @@
+name: House Sitter checks
+
+on:
+  push:
+    paths:
+      - 'Hubitat/HouseSitter/**'
+      - '.agents/skills/_scripts/hub_lint.py'
+      - '.agents/skills/_reference/**'
+      - '.github/workflows/house-sitter.yml'
+  pull_request:
+    paths:
+      - 'Hubitat/HouseSitter/**'
+      - '.agents/skills/_scripts/hub_lint.py'
+      - '.agents/skills/_reference/**'
+      - '.github/workflows/house-sitter.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Lint Hubitat code
+        shell: bash
+        run: |
+          python3 .agents/skills/_scripts/hub_lint.py Hubitat/HouseSitter/app/HouseSitter.groovy \
+            | tee /dev/stderr \
+            | python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["finding_count"] != 0)'
+      - name: Run the Groovy 2.4 harness
+        shell: bash
+        run: |
+          groovy_jar="$RUNNER_TEMP/groovy-all-2.4.21.jar"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://repo.maven.apache.org/maven2/org/codehaus/groovy/groovy-all/2.4.21/groovy-all-2.4.21.jar \
+            --output "$groovy_jar"
+          sha256sum -c - <<< "de65260cf2070442e99882f2f3d72e7531725c1e6a257446cc0cea525c607bd0  $groovy_jar"
+          java -cp "$groovy_jar" groovy.ui.GroovyMain Hubitat/HouseSitter/tests/house_sitter_test.groovy

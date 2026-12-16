@@ -15,6 +15,7 @@
 | Project | Description | Status | Documentation |
 |---------|-------------|--------|---------------|
 | 🏠 **HubSpace Integration** | Direct Hubitat-to-HubSpace cloud app + 13 device drivers (PKCE OAuth, OTP, auto token refresh, async batch polling) | ✅ Production | [docs/Hubspace.md](docs/Hubspace.md) |
+| **House Sitter** | Simulate an evening with room-by-room lighting, optional music, and a weekly schedule | 0.1.0 | [House Sitter setup](docs/HouseSitter.md) |
 
 ---
 
